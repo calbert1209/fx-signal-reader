@@ -17,6 +17,11 @@ from fx_signal_reader.webapp import (
     classify_vix_regime,
     compute_regime_spans_for_windows,
 )
+from fx_signal_reader.webapp.macro_chart import (
+    classify_yield_bias,
+    compute_macro_snapshot_for_windows,
+    parse_mof_csv_rows,
+)
 
 
 class _StubClient:
@@ -108,6 +113,59 @@ class TestRegimeSpanEngineAndSiteBuilder(unittest.TestCase):
             self.assertIn('data-window="1m"', html)
             self.assertIn('data-window="3m"', html)
             self.assertIn('data-window="6m"', html)
+            self.assertIn('data-view="risk"', html)
+            self.assertIn('data-view="macro"', html)
+
+
+class TestMacroSnapshotEngine(unittest.TestCase):
+    def test_classify_yield_bias_and_contracting_downgrade(self) -> None:
+        self.assertEqual(classify_yield_bias(2.15, 0.05), "BULLISH_USD")
+        self.assertEqual(classify_yield_bias(2.15, -0.08), "NEUTRAL")
+        self.assertEqual(classify_yield_bias(1.50, 0.0), "NEUTRAL")
+        self.assertEqual(classify_yield_bias(0.85, -0.10), "BEARISH_USD")
+
+    def test_parse_mof_csv_rows_reiwa(self) -> None:
+        sample = "\n".join(
+            [
+                "基準日,1年,2年,5年,10年",
+                "R8.11.27,1.40,1.761,2.10,2.709",
+                "R8.11.28,-,1.750,2.09,2.700",
+            ]
+        )
+        parsed = parse_mof_csv_rows(sample)
+        self.assertEqual(parsed["2026-11-27"], (2.709, 1.761))
+        self.assertEqual(parsed["2026-11-28"], (2.7, 1.75))
+
+    def test_compute_macro_snapshot_for_windows_and_site_build(self) -> None:
+        anchor = date(2026, 11, 30)
+        series = []
+        for offset in range(190, -1, -1):
+            d = (anchor - timedelta(days=offset)).strftime("%Y-%m-%d")
+            # Earlier: neutral 1.80%; last 40d: 2.25% except final 5d contracting down to 2.05%
+            if offset > 40:
+                sp10 = 1.80
+            elif offset >= 5:
+                sp10 = 2.25
+            else:
+                sp10 = 2.25 - (5 - offset) * 0.04  # drops 0.20% over 5d -> CONTRACTING
+            series.append({"d": d, "sp10": round(sp10, 3), "sp2": 2.90, "spot": 159.0})
+
+        macro = compute_macro_snapshot_for_windows(series, as_of_date="2026-11-30")
+        self.assertEqual(len(macro["windows"]["1m"]["points"]), 31)
+        self.assertEqual(len(macro["windows"]["3m"]["points"]), 91)
+        self.assertEqual(len(macro["windows"]["6m"]["points"]), 181)
+        # Last day (2.05% but contracting -0.20% over 5d) is downgraded to NEUTRAL
+        self.assertEqual(macro["windows"]["1m"]["summary"]["latest_bias"], "NEUTRAL")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = build_regime_pages_site(
+                tmpdir,
+                vix_series=[("2026-11-30", 16.5)],
+                macro_series=series,
+            )
+            payload = json.loads((out_dir / "regime_spans.json").read_text(encoding="utf-8"))
+            self.assertIn("macro", payload)
+            self.assertEqual(len(payload["macro"]["windows"]["3m"]["points"]), 91)
 
 
 class TestTelegramMiniAppIntegration(unittest.TestCase):
