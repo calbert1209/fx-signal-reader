@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>USD/JPY Regime Spans (VIX)</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --fg: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --accent: #2563eb;
+      --accent-fg: #ffffff;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      padding: 12px 14px 18px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .title {
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .tabs {
+      display: inline-flex;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 12px;
+      padding: 5px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: var(--accent-fg);
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+      font-size: 11.5px;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-weight: 500;
+    }
+    .swatch {
+      width: 9px;
+      height: 9px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+    .readout {
+      margin-top: 8px;
+      min-height: 18px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .canvas-wrap {
+      position: relative;
+      width: 100%;
+      margin-top: 6px;
+    }
+    canvas {
+      width: 100%;
+      height: 290px;
+      display: block;
+      touch-action: none;
+      cursor: crosshair;
+    }
+    .footer {
+      margin-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title">VIX Risk Regimes</div>
+    <div class="tabs" role="tablist">
+      <button class="tab-btn" data-window="1m">1M</button>
+      <button class="tab-btn active" data-window="3m">3M</button>
+      <button class="tab-btn" data-window="6m">6M</button>
+    </div>
+  </div>
+
+  <div class="legend" id="legend"></div>
+  <div class="readout mono" id="hover-readout">Touch or hover chart for date, VIX &amp; span</div>
+
+  <div class="canvas-wrap">
+    <canvas id="regimeChart"></canvas>
+  </div>
+
+  <div class="footer" id="footer"></div>
+
+  <!-- __INITIAL_DATA__ -->
+  <script>
+    const COLORS = {
+      RISK_ON:      { solid: '#10b981', fill: 'rgba(16,185,129,0.16)' },
+      TRANSITIONAL: { solid: '#f59e0b', fill: 'rgba(245,158,11,0.16)' },
+      RISK_OFF:     { solid: '#ef4444', fill: 'rgba(239,68,68,0.18)' },
+    };
+
+    function applyTelegramTheme() {
+      const tg = window.Telegram && window.Telegram.WebApp;
+      if (!tg) return;
+      tg.ready();
+      tg.expand();
+      const p = tg.themeParams || {};
+      const isDark = tg.colorScheme === 'dark';
+      const root = document.documentElement.style;
+      if (p.bg_color) root.setProperty('--bg', p.bg_color);
+      else if (isDark) root.setProperty('--bg', '#0f172a');
+      if (p.secondary_bg_color) root.setProperty('--card', p.secondary_bg_color);
+      else if (isDark) root.setProperty('--card', '#1e293b');
+      if (p.text_color) root.setProperty('--fg', p.text_color);
+      else if (isDark) root.setProperty('--fg', '#f8fafc');
+      if (p.hint_color) root.setProperty('--muted', p.hint_color);
+      else if (isDark) root.setProperty('--muted', '#94a3b8');
+      if (p.button_color) root.setProperty('--accent', p.button_color);
+      if (p.button_text_color) root.setProperty('--accent-fg', p.button_text_color);
+      root.setProperty('--border', isDark ? 'rgba(148,163,184,0.22)' : '#e2e8f0');
+    }
+
+    let PAYLOAD = window.__INITIAL_DATA__ || null;
+    let currentWindow = '3m';
+    let hoverIdx = null;
+    let pointSpan = [];
+
+    const canvas = document.getElementById('regimeChart');
+    const readout = document.getElementById('hover-readout');
+    const legendEl = document.getElementById('legend');
+    const footerEl = document.getElementById('footer');
+
+    function getThemeVars() {
+      const cs = getComputedStyle(document.documentElement);
+      return {
+        fg: cs.getPropertyValue('--fg').trim() || '#0f172a',
+        muted: cs.getPropertyValue('--muted').trim() || '#64748b',
+        border: cs.getPropertyValue('--border').trim() || '#e2e8f0',
+      };
+    }
+
+    function activeData() {
+      if (!PAYLOAD || !PAYLOAD.windows) return null;
+      return PAYLOAD.windows[currentWindow] || null;
+    }
+
+    function rebuildMeta() {
+      const data = activeData();
+      if (!data) return;
+      const pts = data.points || [];
+      const total = pts.length || 1;
+      const c = data.counts || {};
+      const pct = (k) => (((c[k] || 0) / total) * 100).toFixed(1);
+
+      legendEl.innerHTML = [
+        ['RISK_ON', '&lt;18'],
+        ['TRANSITIONAL', '18–25'],
+        ['RISK_OFF', '&ge;25'],
+      ].map(([k, lbl]) => `
+        <span class="legend-item">
+          <span class="swatch" style="background:${COLORS[k].solid}"></span>
+          ${k} (${lbl}): <span class="mono">${c[k] || 0}d (${pct(k)}%)</span>
+        </span>
+      `).join('');
+
+      pointSpan = [];
+      let cursor = 0;
+      for (const sp of (data.spans || [])) {
+        for (let i = 0; i < sp[3]; i++) {
+          pointSpan[cursor++] = sp;
+        }
+      }
+
+      const startDt = pts.length ? pts[0][0] : '—';
+      const endDt = pts.length ? pts[pts.length - 1][0] : '—';
+      const lg = data.longest || {};
+      const updated = (PAYLOAD && PAYLOAD.generated_at_utc) ? `Updated ${PAYLOAD.generated_at_utc}` : '';
+      footerEl.innerHTML = `
+        <span>${pts.length} trading days &bull; ${data.transitions || 0} transitions (${startDt} &rarr; ${endDt})</span>
+        <span>Longest: ON ${lg.RISK_ON || 0}d &bull; TR ${lg.TRANSITIONAL || 0}d &bull; OFF ${lg.RISK_OFF || 0}d ${updated ? '&bull; ' + updated : ''}</span>
+      `;
+    }
+
+    function draw() {
+      const data = activeData();
+      if (!data || !data.points || !data.points.length) return;
+      const POINTS = data.points;
+      const SPANS = data.spans || [];
+      const theme = getThemeVars();
+
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const W = rect.width;
+      const H = rect.height;
+      const padL = 36, padR = 10, padT = 10, padB = 24;
+      const plotW = W - padL - padR;
+      const vixH = Math.round((H - padT - padB) * 0.72);
+      const laneGap = 10;
+      const laneTop = padT + vixH + laneGap;
+      const laneH = (H - padT - padB) - vixH - laneGap;
+
+      const vixVals = POINTS.map(p => p[1]);
+      const maxVix = Math.max(28, Math.ceil(Math.max(...vixVals) / 5) * 5);
+      const minVix = Math.max(8, Math.floor(Math.min(...vixVals) / 2) * 2 - 2);
+      const n = POINTS.length;
+      const xOf = (i) => padL + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+      const yOf = (v) => padT + vixH - ((v - minVix) / (maxVix - minVix)) * vixH;
+
+      ctx.clearRect(0, 0, W, H);
+
+      // 1. Background regime bands
+      let cursor = 0;
+      for (const [reg, _s, _e, days] of SPANS) {
+        const x1 = xOf(cursor);
+        const x2 = xOf(Math.min(n - 1, cursor + days - 1)) + (plotW / Math.max(1, n));
+        ctx.fillStyle = COLORS[reg].fill;
+        ctx.fillRect(x1, padT, Math.max(1, x2 - x1), vixH);
+        cursor += days;
+      }
+
+      // 2. Horizontal VIX threshold lines
+      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      for (const [lvl, col] of [[18, '#10b981'], [25, '#ef4444']]) {
+        if (lvl >= minVix && lvl <= maxVix) {
+          const y = yOf(lvl);
+          ctx.save();
+          ctx.beginPath();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.moveTo(padL, y);
+          ctx.lineTo(padL + plotW, y);
+          ctx.stroke();
+          ctx.restore();
+          ctx.fillStyle = col;
+          ctx.fillText(String(lvl), padL - 5, y);
+        }
+      }
+
+      // 3. VIX line
+      ctx.beginPath();
+      ctx.strokeStyle = theme.fg;
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < n; i++) {
+        const x = xOf(i);
+        const y = yOf(POINTS[i][1]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // 4. Regime Swimlane (3 rows)
+      const rowMap = { RISK_ON: 0, TRANSITIONAL: 1, RISK_OFF: 2 };
+      const rowLabels = ['ON', 'TR', 'OFF'];
+      const rowH = (laneH - 4) / 3;
+      ctx.font = '9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      for (let r = 0; r < 3; r++) {
+        const ry = laneTop + r * (rowH + 2);
+        ctx.fillStyle = theme.border;
+        ctx.fillRect(padL, ry, plotW, rowH);
+        ctx.fillStyle = theme.muted;
+        ctx.fillText(rowLabels[r], padL - 5, ry + rowH / 2);
+      }
+
+      cursor = 0;
+      for (const [reg, _s, _e, days] of SPANS) {
+        const x1 = xOf(cursor);
+        const x2 = xOf(Math.min(n - 1, cursor + days - 1)) + (plotW / Math.max(1, n));
+        const ry = laneTop + rowMap[reg] * (rowH + 2);
+        ctx.fillStyle = COLORS[reg].solid;
+        ctx.fillRect(x1, ry, Math.max(1.5, x2 - x1), rowH);
+        cursor += days;
+      }
+
+      // 5. Month / Date X-axis ticks
+      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = theme.muted;
+      const tickCount = Math.min(5, n);
+      for (let t = 0; t < tickCount; t++) {
+        const idx = tickCount === 1 ? 0 : Math.round((t / (tickCount - 1)) * (n - 1));
+        const x = xOf(idx);
+        const lbl = POINTS[idx][0].slice(5); // MM-DD
+        ctx.fillRect(x, padT, 0.6, vixH);
+        ctx.fillText(lbl, x, laneTop + laneH + 5);
+      }
+
+      // 6. Hover / Touch crosshair
+      if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < n) {
+        const x = xOf(hoverIdx);
+        const y = yOf(POINTS[hoverIdx][1]);
+        const [dt, vix, reg] = POINTS[hoverIdx];
+        ctx.save();
+        ctx.beginPath();
+        ctx.strokeStyle = theme.muted;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.moveTo(x, padT);
+        ctx.lineTo(x, laneTop + laneH);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS[reg].solid;
+        ctx.fill();
+        ctx.strokeStyle = theme.fg;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+
+    function updateScrub(clientX) {
+      const data = activeData();
+      if (!data || !data.points || !data.points.length) return;
+      const POINTS = data.points;
+      const rect = canvas.getBoundingClientRect();
+      const padL = 36, padR = 10;
+      const plotW = rect.width - padL - padR;
+      const rel = (clientX - rect.left - padL) / plotW;
+      const idx = Math.max(0, Math.min(POINTS.length - 1, Math.round(rel * (POINTS.length - 1))));
+      hoverIdx = idx;
+      const [dt, vix, reg] = POINTS[idx];
+      const sp = pointSpan[idx] || [reg, dt, dt, 1];
+      readout.innerHTML = `<span style="color:${COLORS[reg].solid};font-weight:700">${reg}</span> &bull; ${dt} &bull; VIX ${vix.toFixed(2)} &bull; ${sp[1]}&rarr;${sp[2]} (${sp[3]}d)`;
+      draw();
+    }
+
+    function clearScrub() {
+      hoverIdx = null;
+      readout.textContent = 'Touch or hover chart for date, VIX & span';
+      draw();
+    }
+
+    canvas.addEventListener('mousemove', (e) => updateScrub(e.clientX));
+    canvas.addEventListener('mouseleave', clearScrub);
+    canvas.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches.length) updateScrub(e.touches[0].clientX);
+    }, { passive: true });
+    canvas.addEventListener('touchmove', (e) => {
+      if (e.touches && e.touches.length) updateScrub(e.touches[0].clientX);
+    }, { passive: true });
+    canvas.addEventListener('touchend', clearScrub);
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        currentWindow = btn.dataset.window;
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+        hoverIdx = null;
+        readout.textContent = 'Touch or hover chart for date, VIX & span';
+        rebuildMeta();
+        draw();
+      });
+    });
+
+    async function init() {
+      applyTelegramTheme();
+      if (!PAYLOAD) {
+        try {
+          const resp = await fetch('./regime_spans.json', { cache: 'no-store' });
+          if (resp.ok) PAYLOAD = await resp.json();
+        } catch (_err) {}
+      }
+      rebuildMeta();
+      draw();
+    }
+
+    window.addEventListener('resize', draw);
+    init();
+  </script>
+</body>
+</html>

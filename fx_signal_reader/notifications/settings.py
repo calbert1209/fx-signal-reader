@@ -89,6 +89,7 @@ class TelegramConfig:
     timeout_sec: int = DEFAULT_APPROVAL_TIMEOUT_SEC
     summary_time_jst: str = DEFAULT_SUMMARY_TIME_JST
     settings_path: Path = field(default_factory=lambda: DEFAULT_SETTINGS_PATH)
+    webapp_url: str | None = None
 
     def __post_init__(self) -> None:
         self.bot_token = str(self.bot_token or "").strip()
@@ -96,6 +97,8 @@ class TelegramConfig:
         self.timeout_sec = int(self.timeout_sec)
         self.summary_time_jst = parse_jst_time(self.summary_time_jst or DEFAULT_SUMMARY_TIME_JST)
         self.settings_path = Path(self.settings_path)
+        cleaned_url = str(self.webapp_url or "").strip()
+        self.webapp_url = cleaned_url or None
 
     @classmethod
     def from_env(
@@ -106,6 +109,7 @@ class TelegramConfig:
         timeout_sec: int | None = None,
         summary_time_jst: str | None = None,
         settings_path: str | Path | None = None,
+        webapp_url: str | None = None,
         dotenv_path: str | Path | None = DEFAULT_DOTENV_PATH,
     ) -> TelegramConfig:
         """Build TelegramConfig from environment variables (with .env fallback) and optional overrides."""
@@ -149,12 +153,17 @@ class TelegramConfig:
             env_path = _get_var("TELEGRAM_SETTINGS_PATH", "")
             resolved_path = Path(env_path) if env_path else DEFAULT_SETTINGS_PATH
 
+        resolved_webapp = (
+            webapp_url if webapp_url is not None else _get_var("TELEGRAM_WEBAPP_URL", "")
+        ).strip() or None
+
         return cls(
             bot_token=resolved_token,
             chat_id=resolved_chat_id,
             timeout_sec=resolved_timeout,
             summary_time_jst=resolved_time,
             settings_path=resolved_path,
+            webapp_url=resolved_webapp,
         )
 
     def is_configured(self) -> bool:

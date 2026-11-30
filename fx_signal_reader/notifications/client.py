@@ -176,3 +176,23 @@ class TelegramBotClient:
         if isinstance(result, list):
             return [item for item in result if isinstance(item, dict)]
         return []
+
+    def set_chat_menu_button(
+        self,
+        text: str,
+        webapp_url: str,
+        *,
+        chat_id: str | int | None = None,
+    ) -> dict[str, Any]:
+        """Configure the persistent Telegram Chat Menu Button to open a Mini App modal."""
+        target_chat_id = self._resolve_chat_id(chat_id)
+        payload: dict[str, Any] = {
+            "chat_id": target_chat_id,
+            "menu_button": {
+                "type": "web_app",
+                "text": str(text).strip() or "📊 Regimes",
+                "web_app": {"url": str(webapp_url).strip()},
+            },
+        }
+        result = self._request("setChatMenuButton", payload)
+        return result if isinstance(result, dict) else {"result": result}

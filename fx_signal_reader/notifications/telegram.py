@@ -68,6 +68,19 @@ class TelegramNotifier:
         self.summary_provider = summary_provider
         self._time_fn = time_fn
         self._sleep_fn = sleep_fn
+        self._register_menu_button_if_configured()
+
+    def _register_menu_button_if_configured(self) -> None:
+        """Register the persistent Telegram Chat Menu Button when TELEGRAM_WEBAPP_URL is set."""
+        webapp_url = getattr(self.config, "webapp_url", None)
+        if not webapp_url or not getattr(self.client, "bot_token", "") or not getattr(self.client, "chat_id", ""):
+            return
+        if not hasattr(self.client, "set_chat_menu_button"):
+            return
+        try:
+            self.client.set_chat_menu_button("📊 Regimes", webapp_url)
+        except Exception as exc:
+            logger.warning(f"Failed to register Telegram chat menu button: {exc}")
 
     def save_settings(self) -> Path:
         """Persist current TelegramSettings to config.settings_path."""
@@ -300,6 +313,8 @@ class TelegramNotifier:
                     text,
                     summary_provider=summary_provider,
                 )
+                if cmd_result is None:
+                    cmd_result = self.handle_chart_command(text)
                 if cmd_result is not None:
                     handled.append(cmd_result)
 
@@ -445,6 +460,35 @@ class TelegramNotifier:
             True,
         )
 
+    def handle_chart_command(self, text: str) -> dict[str, Any] | None:
+        """Handle `/chart` command by returning an inline Mini App `web_app` button."""
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return None
+        cmd_token = cleaned.split()[0].lower()
+        if "@" in cmd_token:
+            cmd_token = cmd_token.split("@", 1)[0]
+        if cmd_token != "/chart":
+            return None
+
+        webapp_url = getattr(self.config, "webapp_url", None)
+        if not webapp_url:
+            self.client.send_message(
+                "ℹ️ Regime Chart Mini App is not configured yet. Set TELEGRAM_WEBAPP_URL in .env."
+            )
+            return {"command": "chart", "configured": False}
+
+        keyboard = {
+            "inline_keyboard": [
+                [{"text": "📊 Open 1M / 3M / 6M Regime Chart", "web_app": {"url": webapp_url}}]
+            ]
+        }
+        self.client.send_message(
+            "📊 Tap below to open the interactive 1M / 3M / 6M VIX Regime Chart:",
+            reply_markup=keyboard,
+        )
+        return {"command": "chart", "configured": True, "webapp_url": webapp_url}
+
     def send_daily_summary(
         self,
         state: dict[str, Any],
@@ -458,7 +502,17 @@ class TelegramNotifier:
             ledger_path=ledger_path,
             settings=self.settings,
         )
-        response = self.client.send_message(summary_text)
+        webapp_url = getattr(self.config, "webapp_url", None)
+        reply_markup = (
+            {
+                "inline_keyboard": [
+                    [{"text": "📊 Open 1M / 3M / 6M Regime Chart", "web_app": {"url": webapp_url}}]
+                ]
+            }
+            if webapp_url
+            else None
+        )
+        response = self.client.send_message(summary_text, reply_markup=reply_markup)
         if mark_sent_date:
             self.settings.last_summary_sent_jst_date = str(mark_sent_date).strip()
             self.save_settings()
