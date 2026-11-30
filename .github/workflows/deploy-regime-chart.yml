@@ -1,0 +1,56 @@
+name: Deploy Regime Chart to GitHub Pages
+
+on:
+  schedule:
+    # Daily at 22:00 UTC (07:00 JST Tue-Sat, after US market close)
+    - cron: "0 22 * * 1-5"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "fx_signal_reader/webapp/**"
+      - ".github/workflows/deploy-regime-chart.yml"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: python -m pip install --no-cache-dir yfinance
+
+      - name: Build 1M/3M/6M regime chart site
+        run: python -m fx_signal_reader.webapp.regime_chart --out _site --period 1y
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -2,7 +2,7 @@
 
 * **Phase:** Phase 11: Asymmetric Regime Risk & Bracket Configuration
 * **Execution Track:** Downstream Track D
-* **Status:** `PLANNED`
+* **Status:** `DONE`
 * **Dependencies:** `P11-04`, `P11-05`
 * **Parent Plan:** `docs/Telegram Mini App Regime Chart Plan.md`
 
@@ -22,5 +22,5 @@ Automate daily rebuilding and deployment of the static 1M/3M/6M VIX regime chart
    - Deploys `_site` via `actions/upload-pages-artifact@v3` and `actions/deploy-pages@v4`.
 
 ## 3. Checklist
-- [ ] `.github/workflows/deploy-regime-chart.yml` created
-- [ ] Permissions (`pages: write`, `id-token: write`) configured for `deploy-pages`
+- [x] `.github/workflows/deploy-regime-chart.yml` created
+- [x] Permissions (`pages: write`, `id-token: write`) configured for `deploy-pages`
