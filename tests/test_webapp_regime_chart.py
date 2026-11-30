@@ -22,6 +22,12 @@ from fx_signal_reader.webapp.macro_chart import (
     compute_macro_snapshot_for_windows,
     parse_mof_csv_rows,
 )
+from fx_signal_reader.webapp.risk_indicators_chart import (
+    classify_oil_regime,
+    compute_ema_series,
+    compute_oil_for_windows,
+    compute_trend_for_windows,
+)
 
 
 class _StubClient:
@@ -166,6 +172,54 @@ class TestMacroSnapshotEngine(unittest.TestCase):
             payload = json.loads((out_dir / "regime_spans.json").read_text(encoding="utf-8"))
             self.assertIn("macro", payload)
             self.assertEqual(len(payload["macro"]["windows"]["3m"]["points"]), 91)
+
+
+class TestRiskIndicatorsEngine(unittest.TestCase):
+    def test_trend_filter_ema50_and_veto_classification(self) -> None:
+        anchor = date(2026, 11, 30)
+        # 60d rising to 158.0, then sharp drop to 150.0 on final 5d -> VETO
+        series: list[tuple[str, float]] = []
+        for offset in range(70, -1, -1):
+            d = (anchor - timedelta(days=offset)).strftime("%Y-%m-%d")
+            spot = 158.0 if offset > 5 else 150.0
+            series.append((d, spot))
+
+        emas = compute_ema_series([v for _, v in series], period=50)
+        self.assertEqual(len(emas), len(series))
+        trend = compute_trend_for_windows(series, as_of_date="2026-11-30")
+        self.assertEqual(trend["windows"]["1m"]["summary"]["latest_status"], "VETO")
+        self.assertGreater(trend["windows"]["1m"]["counts"]["CLEAR"], 0)
+        self.assertGreater(trend["windows"]["1m"]["counts"]["VETO"], 0)
+
+    def test_oil_terms_of_trade_surging_and_plunging(self) -> None:
+        self.assertEqual(classify_oil_regime(75.0, 4.0, 70.0), "SURGING")
+        self.assertEqual(classify_oil_regime(65.0, -4.0, 70.0), "PLUNGING")
+        self.assertEqual(classify_oil_regime(71.0, 1.5, 70.0), "STABLE")
+
+        anchor = date(2026, 11, 30)
+        oil_series = [
+            (
+                (anchor - timedelta(days=offset)).strftime("%Y-%m-%d"),
+                70.0 if offset > 4 else 75.0,
+            )
+            for offset in range(60, -1, -1)
+        ]
+        oil = compute_oil_for_windows(oil_series, as_of_date="2026-11-30")
+        self.assertEqual(oil["windows"]["1m"]["summary"]["latest_regime"], "SURGING")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = build_regime_pages_site(
+                tmpdir,
+                vix_series=[("2026-11-30", 16.5)],
+                trend_series=[("2026-11-30", 159.0)],
+                oil_series=oil_series,
+            )
+            payload = json.loads((out_dir / "regime_spans.json").read_text(encoding="utf-8"))
+            self.assertIn("trend", payload)
+            self.assertIn("oil", payload)
+            html = (out_dir / "index.html").read_text(encoding="utf-8")
+            self.assertIn('data-view="trend"', html)
+            self.assertIn('data-view="oil"', html)
 
 
 class TestTelegramMiniAppIntegration(unittest.TestCase):

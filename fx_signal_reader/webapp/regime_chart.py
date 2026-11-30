@@ -17,6 +17,11 @@ from fx_signal_reader.webapp.macro_chart import (
     compute_macro_snapshot_for_windows,
     fetch_macro_history,
 )
+from fx_signal_reader.webapp.risk_indicators_chart import (
+    compute_oil_for_windows,
+    compute_trend_for_windows,
+    fetch_trend_and_oil_history,
+)
 
 TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "regime_chart.html"
 
@@ -127,6 +132,8 @@ def build_regime_pages_site(
     *,
     vix_series: Sequence[tuple[str, float]] | None = None,
     macro_series: Sequence[dict[str, Any]] | None = None,
+    trend_series: Sequence[tuple[str, float]] | None = None,
+    oil_series: Sequence[tuple[str, float]] | None = None,
     period: str = "1y",
     template_path: str | Path = TEMPLATE_PATH,
 ) -> Path:
@@ -147,6 +154,20 @@ def build_regime_pages_site(
     else:
         macro_data = []
     payload["macro"] = compute_macro_snapshot_for_windows(macro_data)
+
+    if trend_series is not None or oil_series is not None:
+        t_data = list(trend_series) if trend_series is not None else []
+        o_data = list(oil_series) if oil_series is not None else []
+    elif vix_series is None:
+        try:
+            t_data, o_data = fetch_trend_and_oil_history(period=period)
+        except Exception:
+            t_data, o_data = [], []
+    else:
+        t_data, o_data = [], []
+
+    payload["trend"] = compute_trend_for_windows(t_data)
+    payload["oil"] = compute_oil_for_windows(o_data)
 
     json_path = out_path / "regime_spans.json"
     json_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
