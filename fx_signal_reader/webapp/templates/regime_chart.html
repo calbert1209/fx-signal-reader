@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>USD/JPY Regime Spans (VIX)</title>
+  <title>USD/JPY Signal Charts</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     :root {
@@ -27,14 +27,11 @@
     }
     .header {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
       margin-bottom: 10px;
-    }
-    .title {
-      font-weight: 700;
-      font-size: 15px;
     }
     .tabs {
       display: inline-flex;
@@ -50,7 +47,7 @@
       color: var(--muted);
       font-weight: 600;
       font-size: 12px;
-      padding: 5px 11px;
+      padding: 5px 10px;
       border-radius: 6px;
       cursor: pointer;
     }
@@ -78,6 +75,12 @@
       border-radius: 2px;
       display: inline-block;
     }
+    .line-swatch {
+      width: 12px;
+      height: 2.5px;
+      border-radius: 1px;
+      display: inline-block;
+    }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
     .readout {
       margin-top: 8px;
@@ -92,7 +95,7 @@
     }
     canvas {
       width: 100%;
-      height: 290px;
+      height: 285px;
       display: block;
       touch-action: none;
       cursor: crosshair;
@@ -109,16 +112,19 @@
 </head>
 <body>
   <div class="header">
-    <div class="title">VIX Risk Regimes</div>
-    <div class="tabs" role="tablist">
-      <button class="tab-btn" data-window="1m">1M</button>
-      <button class="tab-btn active" data-window="3m">3M</button>
-      <button class="tab-btn" data-window="6m">6M</button>
+    <div class="tabs" role="tablist" aria-label="Chart view">
+      <button class="tab-btn view-btn active" data-view="risk">Risk</button>
+      <button class="tab-btn view-btn" data-view="macro">Macro</button>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Time window">
+      <button class="tab-btn win-btn" data-window="1m">1M</button>
+      <button class="tab-btn win-btn active" data-window="3m">3M</button>
+      <button class="tab-btn win-btn" data-window="6m">6M</button>
     </div>
   </div>
 
   <div class="legend" id="legend"></div>
-  <div class="readout mono" id="hover-readout">Touch or hover chart for date, VIX &amp; span</div>
+  <div class="readout mono" id="hover-readout">Touch or hover chart for details</div>
 
   <div class="canvas-wrap">
     <canvas id="regimeChart"></canvas>
@@ -128,10 +134,15 @@
 
   <!-- __INITIAL_DATA__ -->
   <script>
-    const COLORS = {
+    const RISK_COLORS = {
       RISK_ON:      { solid: '#10b981', fill: 'rgba(16,185,129,0.16)' },
       TRANSITIONAL: { solid: '#f59e0b', fill: 'rgba(245,158,11,0.16)' },
       RISK_OFF:     { solid: '#ef4444', fill: 'rgba(239,68,68,0.18)' },
+    };
+    const BIAS_COLORS = {
+      BULLISH_USD: { solid: '#10b981', fill: 'rgba(16,185,129,0.13)' },
+      NEUTRAL:     { solid: '#f59e0b', fill: 'rgba(245,158,11,0.13)' },
+      BEARISH_USD: { solid: '#ef4444', fill: 'rgba(239,68,68,0.15)' },
     };
 
     function applyTelegramTheme() {
@@ -156,6 +167,11 @@
     }
 
     let PAYLOAD = window.__INITIAL_DATA__ || null;
+    let currentView = 'risk';
+    try {
+      const savedView = localStorage.getItem('fx_webapp_view');
+      if (savedView === 'risk' || savedView === 'macro') currentView = savedView;
+    } catch (_e) {}
     let currentWindow = '3m';
     let hoverIdx = null;
     let pointSpan = [];
@@ -171,16 +187,23 @@
         fg: cs.getPropertyValue('--fg').trim() || '#0f172a',
         muted: cs.getPropertyValue('--muted').trim() || '#64748b',
         border: cs.getPropertyValue('--border').trim() || '#e2e8f0',
+        accent: cs.getPropertyValue('--accent').trim() || '#2563eb',
       };
     }
 
-    function activeData() {
+    function activeRiskData() {
       if (!PAYLOAD || !PAYLOAD.windows) return null;
       return PAYLOAD.windows[currentWindow] || null;
     }
 
+    function activeMacroData() {
+      if (!PAYLOAD || !PAYLOAD.macro || !PAYLOAD.macro.windows) return null;
+      return PAYLOAD.macro.windows[currentWindow] || null;
+    }
+
     function rebuildMeta() {
-      const data = activeData();
+      if (currentView === 'macro') return rebuildMacroMeta();
+      const data = activeRiskData();
       if (!data) return;
       const pts = data.points || [];
       const total = pts.length || 1;
@@ -193,7 +216,7 @@
         ['RISK_OFF', '&ge;25'],
       ].map(([k, lbl]) => `
         <span class="legend-item">
-          <span class="swatch" style="background:${COLORS[k].solid}"></span>
+          <span class="swatch" style="background:${RISK_COLORS[k].solid}"></span>
           ${k} (${lbl}): <span class="mono">${c[k] || 0}d (${pct(k)}%)</span>
         </span>
       `).join('');
@@ -216,8 +239,37 @@
       `;
     }
 
+    function rebuildMacroMeta() {
+      const data = activeMacroData();
+      const theme = getThemeVars();
+      if (!data) {
+        legendEl.innerHTML = '<span class="legend-item">Macro data unavailable</span>';
+        footerEl.innerHTML = '';
+        return;
+      }
+      const pts = data.points || [];
+      const c = data.bias_counts || {};
+      legendEl.innerHTML = `
+        <span class="legend-item"><span class="line-swatch" style="background:${theme.accent}"></span> 10Y Spread</span>
+        <span class="legend-item"><span class="line-swatch" style="background:#10b981"></span> 2Y Spread</span>
+        <span class="legend-item"><span class="swatch" style="background:${BIAS_COLORS.BULLISH_USD.solid}"></span> BULLISH_USD (${c.BULLISH_USD || 0}d)</span>
+        <span class="legend-item"><span class="swatch" style="background:${BIAS_COLORS.NEUTRAL.solid}"></span> NEUTRAL (${c.NEUTRAL || 0}d)</span>
+      `;
+      const startDt = pts.length ? pts[0][0] : '—';
+      const endDt = pts.length ? pts[pts.length - 1][0] : '—';
+      const s = data.summary || {};
+      const sp10Txt = s.latest_sp10 != null ? `${s.latest_sp10.toFixed(2)}%` : '—';
+      const sp2Txt = s.latest_sp2 != null ? `${s.latest_sp2.toFixed(2)}%` : '—';
+      const spotTxt = s.latest_spot != null ? `${s.latest_spot.toFixed(2)}` : '—';
+      footerEl.innerHTML = `
+        <span>${pts.length} trading days (${startDt} &rarr; ${endDt}) &bull; Latest: 10Y ${sp10Txt} &bull; 2Y ${sp2Txt} &bull; Spot ${spotTxt}</span>
+        <span>Momentum-adjusted bias (&gt;2.0% BULLISH_USD unless 5d spread contracting)</span>
+      `;
+    }
+
     function draw() {
-      const data = activeData();
+      if (currentView === 'macro') return drawMacro();
+      const data = activeRiskData();
       if (!data || !data.points || !data.points.length) return;
       const POINTS = data.points;
       const SPANS = data.spans || [];
@@ -231,8 +283,7 @@
       const ctx = canvas.getContext('2d');
       ctx.scale(dpr, dpr);
 
-      const W = rect.width;
-      const H = rect.height;
+      const W = rect.width, H = rect.height;
       const padL = 36, padR = 10, padT = 10, padB = 24;
       const plotW = W - padL - padR;
       const vixH = Math.round((H - padT - padB) * 0.72);
@@ -249,17 +300,15 @@
 
       ctx.clearRect(0, 0, W, H);
 
-      // 1. Background regime bands
       let cursor = 0;
       for (const [reg, _s, _e, days] of SPANS) {
         const x1 = xOf(cursor);
         const x2 = xOf(Math.min(n - 1, cursor + days - 1)) + (plotW / Math.max(1, n));
-        ctx.fillStyle = COLORS[reg].fill;
+        ctx.fillStyle = RISK_COLORS[reg].fill;
         ctx.fillRect(x1, padT, Math.max(1, x2 - x1), vixH);
         cursor += days;
       }
 
-      // 2. Horizontal VIX threshold lines
       ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
@@ -280,19 +329,15 @@
         }
       }
 
-      // 3. VIX line
       ctx.beginPath();
       ctx.strokeStyle = theme.fg;
       ctx.lineWidth = 1.6;
       for (let i = 0; i < n; i++) {
-        const x = xOf(i);
-        const y = yOf(POINTS[i][1]);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+        const x = xOf(i), y = yOf(POINTS[i][1]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
       ctx.stroke();
 
-      // 4. Regime Swimlane (3 rows)
       const rowMap = { RISK_ON: 0, TRANSITIONAL: 1, RISK_OFF: 2 };
       const rowLabels = ['ON', 'TR', 'OFF'];
       const rowH = (laneH - 4) / 3;
@@ -312,12 +357,11 @@
         const x1 = xOf(cursor);
         const x2 = xOf(Math.min(n - 1, cursor + days - 1)) + (plotW / Math.max(1, n));
         const ry = laneTop + rowMap[reg] * (rowH + 2);
-        ctx.fillStyle = COLORS[reg].solid;
+        ctx.fillStyle = RISK_COLORS[reg].solid;
         ctx.fillRect(x1, ry, Math.max(1.5, x2 - x1), rowH);
         cursor += days;
       }
 
-      // 5. Month / Date X-axis ticks
       ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
@@ -326,16 +370,14 @@
       for (let t = 0; t < tickCount; t++) {
         const idx = tickCount === 1 ? 0 : Math.round((t / (tickCount - 1)) * (n - 1));
         const x = xOf(idx);
-        const lbl = POINTS[idx][0].slice(5); // MM-DD
         ctx.fillRect(x, padT, 0.6, vixH);
-        ctx.fillText(lbl, x, laneTop + laneH + 5);
+        ctx.fillText(POINTS[idx][0].slice(5), x, laneTop + laneH + 5);
       }
 
-      // 6. Hover / Touch crosshair
       if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < n) {
         const x = xOf(hoverIdx);
         const y = yOf(POINTS[hoverIdx][1]);
-        const [dt, vix, reg] = POINTS[hoverIdx];
+        const [_dt, _vix, reg] = POINTS[hoverIdx];
         ctx.save();
         ctx.beginPath();
         ctx.strokeStyle = theme.muted;
@@ -348,7 +390,7 @@
 
         ctx.beginPath();
         ctx.arc(x, y, 4, 0, Math.PI * 2);
-        ctx.fillStyle = COLORS[reg].solid;
+        ctx.fillStyle = RISK_COLORS[reg].solid;
         ctx.fill();
         ctx.strokeStyle = theme.fg;
         ctx.lineWidth = 1.5;
@@ -356,25 +398,173 @@
       }
     }
 
+    function drawMacro() {
+      const data = activeMacroData();
+      const theme = getThemeVars();
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      const W = rect.width, H = rect.height;
+      ctx.clearRect(0, 0, W, H);
+      if (!data || !data.points || !data.points.length) return;
+
+      const POINTS = data.points; // [d, sp10, sp2, spot, bias]
+      const padL = 40, padR = 10, padT = 10, padB = 24;
+      const plotW = W - padL - padR;
+      const mainH = Math.round((H - padT - padB) * 0.78);
+      const laneGap = 10;
+      const laneTop = padT + mainH + laneGap;
+      const laneH = (H - padT - padB) - mainH - laneGap;
+
+      const vals = [];
+      for (const p of POINTS) {
+        vals.push(p[1]);
+        if (p[2] !== null) vals.push(p[2]);
+      }
+      const minY = Math.floor((Math.min(...vals, 1.8) - 0.1) * 5) / 5;
+      const maxY = Math.ceil((Math.max(...vals, 2.2) + 0.1) * 5) / 5;
+      const n = POINTS.length;
+      const xOf = (i) => padL + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+      const yOf = (v) => padT + mainH - ((v - minY) / Math.max(0.2, maxY - minY)) * mainH;
+
+      // Background bias shading
+      for (let i = 0; i < n; i++) {
+        const bias = POINTS[i][4];
+        const x1 = xOf(i);
+        const x2 = i < n - 1 ? xOf(i + 1) : padL + plotW;
+        ctx.fillStyle = (BIAS_COLORS[bias] || BIAS_COLORS.NEUTRAL).fill;
+        ctx.fillRect(x1, padT, Math.max(1, x2 - x1), mainH);
+      }
+
+      // Y grid + 2.0% threshold
+      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      const step = (maxY - minY) > 1.5 ? 0.5 : 0.4;
+      for (let lvl = Math.ceil(minY / step) * step; lvl <= maxY + 1e-6; lvl += step) {
+        const y = yOf(lvl);
+        ctx.save();
+        ctx.beginPath();
+        ctx.strokeStyle = theme.border;
+        ctx.lineWidth = 0.7;
+        ctx.moveTo(padL, y);
+        ctx.lineTo(padL + plotW, y);
+        ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = theme.muted;
+        ctx.fillText(lvl.toFixed(1) + '%', padL - 5, y);
+      }
+      if (2.0 >= minY && 2.0 <= maxY) {
+        const y2 = yOf(2.0);
+        ctx.save();
+        ctx.beginPath();
+        ctx.strokeStyle = '#10b981';
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash([4, 4]);
+        ctx.moveTo(padL, y2);
+        ctx.lineTo(padL + plotW, y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 10Y Spread line
+      ctx.beginPath();
+      ctx.strokeStyle = theme.accent;
+      ctx.lineWidth = 2;
+      POINTS.forEach((p, i) => {
+        const x = xOf(i), y = yOf(p[1]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // 2Y Spread line
+      ctx.beginPath();
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 1.7;
+      let started = false;
+      POINTS.forEach((p, i) => {
+        if (p[2] === null) return;
+        const x = xOf(i), y = yOf(p[2]);
+        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // Bias swimlane
+      ctx.font = '9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = theme.muted;
+      ctx.fillText('BIAS', padL - 5, laneTop + laneH / 2);
+      for (let i = 0; i < n; i++) {
+        const bias = POINTS[i][4];
+        const x1 = xOf(i);
+        const x2 = i < n - 1 ? xOf(i + 1) : padL + plotW;
+        ctx.fillStyle = (BIAS_COLORS[bias] || BIAS_COLORS.NEUTRAL).solid;
+        ctx.fillRect(x1, laneTop, Math.max(1.5, x2 - x1), laneH);
+      }
+
+      // X ticks
+      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = theme.muted;
+      const tickCount = Math.min(5, n);
+      for (let t = 0; t < tickCount; t++) {
+        const idx = tickCount === 1 ? 0 : Math.round((t / (tickCount - 1)) * (n - 1));
+        ctx.fillText(POINTS[idx][0].slice(5), xOf(idx), laneTop + laneH + 5);
+      }
+
+      if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < n) {
+        const x = xOf(hoverIdx);
+        ctx.save();
+        ctx.beginPath();
+        ctx.strokeStyle = theme.muted;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.moveTo(x, padT);
+        ctx.lineTo(x, laneTop + laneH);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.beginPath();
+        ctx.arc(x, yOf(POINTS[hoverIdx][1]), 4, 0, Math.PI * 2);
+        ctx.fillStyle = theme.accent;
+        ctx.fill();
+      }
+    }
+
     function updateScrub(clientX) {
-      const data = activeData();
+      const data = currentView === 'macro' ? activeMacroData() : activeRiskData();
       if (!data || !data.points || !data.points.length) return;
       const POINTS = data.points;
       const rect = canvas.getBoundingClientRect();
-      const padL = 36, padR = 10;
+      const padL = currentView === 'macro' ? 40 : 36, padR = 10;
       const plotW = rect.width - padL - padR;
       const rel = (clientX - rect.left - padL) / plotW;
       const idx = Math.max(0, Math.min(POINTS.length - 1, Math.round(rel * (POINTS.length - 1))));
       hoverIdx = idx;
-      const [dt, vix, reg] = POINTS[idx];
-      const sp = pointSpan[idx] || [reg, dt, dt, 1];
-      readout.innerHTML = `<span style="color:${COLORS[reg].solid};font-weight:700">${reg}</span> &bull; ${dt} &bull; VIX ${vix.toFixed(2)} &bull; ${sp[1]}&rarr;${sp[2]} (${sp[3]}d)`;
+
+      if (currentView === 'macro') {
+        const [dt, sp10, sp2, spot, bias] = POINTS[idx];
+        const col = (BIAS_COLORS[bias] || BIAS_COLORS.NEUTRAL).solid;
+        const sp2Txt = sp2 !== null ? `${sp2.toFixed(2)}%` : 'n/a';
+        const spotTxt = spot !== null ? spot.toFixed(2) : 'n/a';
+        readout.innerHTML = `<span style="color:${col};font-weight:700">${bias}</span> &bull; ${dt} &bull; 10Y ${sp10.toFixed(2)}% &bull; 2Y ${sp2Txt} &bull; Spot ${spotTxt}`;
+      } else {
+        const [dt, vix, reg] = POINTS[idx];
+        const sp = pointSpan[idx] || [reg, dt, dt, 1];
+        readout.innerHTML = `<span style="color:${RISK_COLORS[reg].solid};font-weight:700">${reg}</span> &bull; ${dt} &bull; VIX ${vix.toFixed(2)} &bull; ${sp[1]}&rarr;${sp[2]} (${sp[3]}d)`;
+      }
       draw();
     }
 
     function clearScrub() {
       hoverIdx = null;
-      readout.textContent = 'Touch or hover chart for date, VIX & span';
+      readout.textContent = 'Touch or hover chart for details';
       draw();
     }
 
@@ -388,12 +578,24 @@
     }, { passive: true });
     canvas.addEventListener('touchend', clearScrub);
 
-    document.querySelectorAll('.tab-btn').forEach((btn) => {
+    document.querySelectorAll('.view-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        currentView = btn.dataset.view;
+        try { localStorage.setItem('fx_webapp_view', currentView); } catch (_e) {}
+        document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b === btn));
+        hoverIdx = null;
+        readout.textContent = 'Touch or hover chart for details';
+        rebuildMeta();
+        draw();
+      });
+    });
+
+    document.querySelectorAll('.win-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         currentWindow = btn.dataset.window;
-        document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('.win-btn').forEach(b => b.classList.toggle('active', b === btn));
         hoverIdx = null;
-        readout.textContent = 'Touch or hover chart for date, VIX & span';
+        readout.textContent = 'Touch or hover chart for details';
         rebuildMeta();
         draw();
       });
@@ -401,6 +603,7 @@
 
     async function init() {
       applyTelegramTheme();
+      document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === currentView));
       if (!PAYLOAD) {
         try {
           const resp = await fetch('./regime_spans.json', { cache: 'no-store' });
