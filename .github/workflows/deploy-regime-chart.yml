@@ -34,7 +34,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: python -m pip install --no-cache-dir yfinance
+        run: python -m pip install --no-cache-dir yfinance requests
 
       - name: Build 1M/3M/6M regime chart site
         run: python -m fx_signal_reader.webapp.regime_chart --out _site --period 1y

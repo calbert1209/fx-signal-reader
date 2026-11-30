@@ -13,6 +13,11 @@ from typing import Any, Sequence
 
 import yfinance as yf
 
+from fx_signal_reader.webapp.macro_chart import (
+    compute_macro_snapshot_for_windows,
+    fetch_macro_history,
+)
+
 TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "regime_chart.html"
 
 WINDOW_DAYS: dict[str, int] = {
@@ -121,6 +126,7 @@ def build_regime_pages_site(
     output_dir: str | Path,
     *,
     vix_series: Sequence[tuple[str, float]] | None = None,
+    macro_series: Sequence[dict[str, Any]] | None = None,
     period: str = "1y",
     template_path: str | Path = TEMPLATE_PATH,
 ) -> Path:
@@ -130,6 +136,17 @@ def build_regime_pages_site(
 
     data_series = list(vix_series) if vix_series is not None else fetch_vix_history(period=period)
     payload = compute_regime_spans_for_windows(data_series)
+
+    if macro_series is not None:
+        macro_data = list(macro_series)
+    elif vix_series is None:
+        try:
+            macro_data = fetch_macro_history(period=period)
+        except Exception:
+            macro_data = []
+    else:
+        macro_data = []
+    payload["macro"] = compute_macro_snapshot_for_windows(macro_data)
 
     json_path = out_path / "regime_spans.json"
     json_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
