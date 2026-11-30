@@ -465,6 +465,11 @@ def macro_analyst_node(
     """
     _ = mof_lookback_hours
     as_of_utc = _resolve_pit_as_of_utc(state, point_in_time)
+    reference_ts_utc = (
+        as_of_utc
+        if as_of_utc is not None
+        else normalize_datetime_utc(state.get("timestamp_utc"), fallback_now=True)
+    )
     profile = get_pair_profile(state.get("pair") or DEFAULT_PAIR)
 
     spread_snapshot = get_latest_yield_spread(
@@ -477,7 +482,7 @@ def macro_analyst_node(
         impact="High",
         limit=10,
         db_path=db_path,
-        as_of_utc=as_of_utc,
+        as_of_utc=reference_ts_utc,
         past_hours=EVENT_WINDOW_PAST_HOURS,
         future_hours=EVENT_WINDOW_FUTURE_HOURS,
     )
@@ -505,11 +510,6 @@ def macro_analyst_node(
         spot_cand = _safe_float(state.get("spot_price"))
     resolved_spot = spot_cand
 
-    reference_ts_utc = (
-        as_of_utc
-        if as_of_utc is not None
-        else normalize_datetime_utc(state.get("timestamp_utc"), fallback_now=True)
-    )
     near_catalysts = _find_near_window_catalysts(high_impact_events, reference_ts_utc)
 
     spread_5d_change = _safe_float(spread_snapshot.get("spread_5d_change"))

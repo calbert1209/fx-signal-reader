@@ -101,7 +101,7 @@ class TestMacroAnalystEurUsd(unittest.TestCase):
             ],
         )
 
-        state = create_initial_state(pair="EUR/USD")
+        state = create_initial_state(pair="EUR/USD", timestamp_utc="2026-03-05T10:00:00Z")
         update = macro_analyst_node(state, db_path=str(self.db_path))
 
         self.assertEqual(update["spot_price"], 1.08500)
@@ -123,7 +123,7 @@ class TestMacroAnalystEurUsd(unittest.TestCase):
             ],
         )
 
-        state = create_initial_state(pair="EUR/USD")
+        state = create_initial_state(pair="EUR/USD", timestamp_utc="2026-03-05T10:00:00Z")
         update = macro_analyst_node(state, db_path=str(self.db_path))
 
         self.assertEqual(update["spot_price"], 1.04250)
@@ -194,7 +194,7 @@ class TestRiskCommitteeEurUsd(unittest.TestCase):
             ],
         )
 
-        state = create_initial_state(pair="EUR/USD")
+        state = create_initial_state(pair="EUR/USD", timestamp_utc="2026-03-05T10:00:00Z")
         state["timestamp_utc"] = "2026-03-01T12:00:00Z"
         state["spot_price"] = 1.08520
         state["yield_bias"] = YieldBias.BULLISH.value
@@ -220,7 +220,7 @@ class TestRiskCommitteeEurUsd(unittest.TestCase):
             ],
         )
 
-        state = create_initial_state(pair="EUR/USD")
+        state = create_initial_state(pair="EUR/USD", timestamp_utc="2026-03-05T10:00:00Z")
         state["spot_price"] = 1.08520
         state["yield_bias"] = YieldBias.BULLISH.value
 

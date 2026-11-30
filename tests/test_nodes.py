@@ -368,6 +368,25 @@ class TestSpecialistNodesScenarios(unittest.TestCase):
         self.assertLessEqual(quiet_conf, 1.0)
         self.assertIn("FOMC Meeting Minutes", catalyst_out["macro_assessment"]["policy_divergence_summary"])
 
+    def test_live_mode_filters_stale_macro_events(self) -> None:
+        """P11-03: live mode (point_in_time=False) filters out stale macro_events older than 4h."""
+        stale_db = _create_fixture_db(
+            self.temp_dir / "stale_events.db",
+            yield_row=("2026-11-30T03:00:00Z", 4.6, 5.0, 2.6, 2.4, "test_fixture"),
+            ticks=_standard_ticks(spot=152.0, vix=15.0),
+            events=[
+                ("ev_stale_1", "2026-11-16T17:00:00Z", "USD", "Stale Fed Speech", "High", None, None, None),
+                ("ev_stale_2", "2026-11-25T13:30:00Z", "USD", "Stale Prelim GDP", "High", None, None, None),
+                ("ev_recent", "2026-11-30T01:00:00Z", "USD", "Recent Release", "High", None, None, None),
+                ("ev_upcoming", "2026-11-30T13:30:00Z", "USD", "Upcoming NFP", "High", None, None, None),
+                ("ev_far", "2026-12-05T13:30:00Z", "USD", "Far Future CPI", "High", None, None, None),
+            ],
+        )
+        live_state = create_initial_state(run_id="live-window", timestamp_utc="2026-11-30T03:00:00Z")
+        out = macro_analyst_node(live_state, db_path=str(stale_db), point_in_time=False)
+        titles = [ev["title"] for ev in out["macro_assessment"]["upcoming_high_impact_events"]]
+        self.assertEqual(titles, ["Recent Release", "Upcoming NFP"])
+
     def test_risk_off_regime_unconditionally_vetoes_entries(self) -> None:
         """P7-01: RISK_OFF (VIX >= 25.0) unconditionally vetoes new trade entries (action=HOLD)."""
         calm_risk_off_db = _create_fixture_db(

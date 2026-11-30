@@ -110,6 +110,7 @@ The architecture is designed to run locally with minimal cloud dependencies, com
 ### Phase 11: Asymmetric Regime Risk & Bracket Configuration
 - [x] **P11-01 (Regime-Specific Risk Sizing & Bracket Overrides):** Add per-regime sizing and bracket overrides across agent, backtest simulator, and CLI flags (`--regime-overrides`, `--config`) with unified 5-year verification (+120.43% net return, 1.7157 PF).
 - [x] **P11-02 (Automated Scheduled Execution with Regime Overrides & Telegram Action Alerts):** Enable hands-free scheduled paper execution in `fx-schedule` with `--auto-approve`, `--regime-overrides`, `--config`, and instant Telegram alerts on auto-executed trades.
+- [x] **P11-03 (Fix Upcoming Macro Events Time Window in Live Mode):** Anchor `macro_analyst_node` event queries to `reference_ts_utc` in live mode so stale past `macro_events` are excluded from `upcoming_high_impact_events` and Telegram summaries.
 
 ---
 
