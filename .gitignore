@@ -9,5 +9,7 @@ build/
 dist/
 data/*.db*
 data/*.csv
+data/raw_calendar_thisweek.json
+data/telegram_settings.json
 .env
 .DS_Store
