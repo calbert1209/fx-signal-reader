@@ -115,6 +115,8 @@
     <div class="tabs" role="tablist" aria-label="Chart view">
       <button class="tab-btn view-btn active" data-view="risk">Risk</button>
       <button class="tab-btn view-btn" data-view="macro">Macro</button>
+      <button class="tab-btn view-btn" data-view="trend">Trend</button>
+      <button class="tab-btn view-btn" data-view="oil">Oil</button>
     </div>
     <div class="tabs" role="tablist" aria-label="Time window">
       <button class="tab-btn win-btn" data-window="1m">1M</button>
@@ -144,6 +146,15 @@
       NEUTRAL:     { solid: '#f59e0b', fill: 'rgba(245,158,11,0.13)' },
       BEARISH_USD: { solid: '#ef4444', fill: 'rgba(239,68,68,0.15)' },
     };
+    const TREND_COLORS = {
+      CLEAR: { solid: '#10b981', fill: 'rgba(16,185,129,0.13)' },
+      VETO:  { solid: '#ef4444', fill: 'rgba(239,68,68,0.15)' },
+    };
+    const OIL_COLORS = {
+      SURGING:  { solid: '#f59e0b', fill: 'rgba(245,158,11,0.15)' },
+      STABLE:   { solid: '#64748b', fill: 'rgba(100,116,139,0.10)' },
+      PLUNGING: { solid: '#3b82f6', fill: 'rgba(59,130,246,0.15)' },
+    };
 
     function applyTelegramTheme() {
       const tg = window.Telegram && window.Telegram.WebApp;
@@ -170,7 +181,7 @@
     let currentView = 'risk';
     try {
       const savedView = localStorage.getItem('fx_webapp_view');
-      if (savedView === 'risk' || savedView === 'macro') currentView = savedView;
+      if (['risk', 'macro', 'trend', 'oil'].includes(savedView)) currentView = savedView;
     } catch (_e) {}
     let currentWindow = '3m';
     let hoverIdx = null;
@@ -201,8 +212,20 @@
       return PAYLOAD.macro.windows[currentWindow] || null;
     }
 
+    function activeTrendData() {
+      if (!PAYLOAD || !PAYLOAD.trend || !PAYLOAD.trend.windows) return null;
+      return PAYLOAD.trend.windows[currentWindow] || null;
+    }
+
+    function activeOilData() {
+      if (!PAYLOAD || !PAYLOAD.oil || !PAYLOAD.oil.windows) return null;
+      return PAYLOAD.oil.windows[currentWindow] || null;
+    }
+
     function rebuildMeta() {
       if (currentView === 'macro') return rebuildMacroMeta();
+      if (currentView === 'trend') return rebuildTrendMeta();
+      if (currentView === 'oil') return rebuildOilMeta();
       const data = activeRiskData();
       if (!data) return;
       const pts = data.points || [];
@@ -267,8 +290,64 @@
       `;
     }
 
+    function rebuildTrendMeta() {
+      const data = activeTrendData();
+      const theme = getThemeVars();
+      if (!data) {
+        legendEl.innerHTML = '<span class="legend-item">Trend data unavailable</span>';
+        footerEl.innerHTML = '';
+        return;
+      }
+      const pts = data.points || [];
+      const c = data.counts || {};
+      legendEl.innerHTML = `
+        <span class="legend-item"><span class="line-swatch" style="background:${theme.accent}"></span> USD/JPY</span>
+        <span class="legend-item"><span class="line-swatch" style="background:#f59e0b"></span> EMA-50</span>
+        <span class="legend-item"><span class="swatch" style="background:${TREND_COLORS.CLEAR.solid}"></span> CLEAR (${c.CLEAR || 0}d)</span>
+        <span class="legend-item"><span class="swatch" style="background:${TREND_COLORS.VETO.solid}"></span> VETO (${c.VETO || 0}d)</span>
+      `;
+      const startDt = pts.length ? pts[0][0] : '—';
+      const endDt = pts.length ? pts[pts.length - 1][0] : '—';
+      const s = data.summary || {};
+      const spTxt = s.latest_spot != null ? s.latest_spot.toFixed(2) : '—';
+      const emTxt = s.latest_ema50 != null ? s.latest_ema50.toFixed(2) : '—';
+      footerEl.innerHTML = `
+        <span>${pts.length} trading days (${startDt} &rarr; ${endDt}) &bull; Latest: Spot ${spTxt} &bull; EMA-50 ${emTxt} (${s.latest_status || '—'})</span>
+        <span>MoF Spot Barriers: 157.0 / 158.5 / 160.0 &bull; Falling Knife Veto when Spot &lt; EMA-50</span>
+      `;
+    }
+
+    function rebuildOilMeta() {
+      const data = activeOilData();
+      const theme = getThemeVars();
+      if (!data) {
+        legendEl.innerHTML = '<span class="legend-item">Oil data unavailable</span>';
+        footerEl.innerHTML = '';
+        return;
+      }
+      const pts = data.points || [];
+      const c = data.counts || {};
+      legendEl.innerHTML = `
+        <span class="legend-item"><span class="line-swatch" style="background:${theme.accent}"></span> WTI (CL=F)</span>
+        <span class="legend-item"><span class="line-swatch" style="background:#94a3b8"></span> EMA-50</span>
+        <span class="legend-item"><span class="swatch" style="background:${OIL_COLORS.SURGING.solid}"></span> SURGING (${c.SURGING || 0}d)</span>
+        <span class="legend-item"><span class="swatch" style="background:${OIL_COLORS.PLUNGING.solid}"></span> PLUNGING (${c.PLUNGING || 0}d)</span>
+      `;
+      const startDt = pts.length ? pts[0][0] : '—';
+      const endDt = pts.length ? pts[pts.length - 1][0] : '—';
+      const s = data.summary || {};
+      const pTxt = s.latest_price != null ? `$${s.latest_price.toFixed(2)}` : '—';
+      const rTxt = s.latest_roc_5d != null ? `${s.latest_roc_5d >= 0 ? '+' : ''}${s.latest_roc_5d.toFixed(2)}%` : '—';
+      footerEl.innerHTML = `
+        <span>${pts.length} trading days (${startDt} &rarr; ${endDt}) &bull; Latest: ${pTxt} (5d: ${rTxt}, ${s.latest_regime || '—'})</span>
+        <span>Terms-of-Trade: SURGING (&ge;+3% &amp; &gt;EMA50) &bull; PLUNGING (&le;-3% &amp; &lt;EMA50)</span>
+      `;
+    }
+
     function draw() {
       if (currentView === 'macro') return drawMacro();
+      if (currentView === 'trend') return drawTrend();
+      if (currentView === 'oil') return drawOil();
       const data = activeRiskData();
       if (!data || !data.points || !data.points.length) return;
       const POINTS = data.points;
@@ -537,12 +616,167 @@
       }
     }
 
+    function drawDualLineWithSwimlane(POINTS, colorMap, laneLabel, refLevels, decimals) {
+      const theme = getThemeVars();
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      const W = rect.width, H = rect.height;
+      ctx.clearRect(0, 0, W, H);
+      if (!POINTS || !POINTS.length) return;
+
+      const padL = 42, padR = 10, padT = 10, padB = 24;
+      const plotW = W - padL - padR;
+      const mainH = Math.round((H - padT - padB) * 0.78);
+      const laneGap = 10;
+      const laneTop = padT + mainH + laneGap;
+      const laneH = (H - padT - padB) - mainH - laneGap;
+
+      const vals = [];
+      for (const p of POINTS) { vals.push(p[1], p[2]); }
+      const rawMin = Math.min(...vals), rawMax = Math.max(...vals);
+      const padVal = Math.max(0.5, (rawMax - rawMin) * 0.12);
+      const minY = rawMin - padVal, maxY = rawMax + padVal;
+      const n = POINTS.length;
+      const xOf = (i) => padL + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+      const yOf = (v) => padT + mainH - ((v - minY) / Math.max(0.5, maxY - minY)) * mainH;
+
+      const regIdx = POINTS[0].length - 1;
+      for (let i = 0; i < n; i++) {
+        const reg = POINTS[i][regIdx];
+        const x1 = xOf(i), x2 = i < n - 1 ? xOf(i + 1) : padL + plotW;
+        ctx.fillStyle = (colorMap[reg] || Object.values(colorMap)[0]).fill;
+        ctx.fillRect(x1, padT, Math.max(1, x2 - x1), mainH);
+      }
+
+      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      for (let k = 0; k <= 3; k++) {
+        const lvl = minY + (k / 3) * (maxY - minY);
+        const y = yOf(lvl);
+        ctx.beginPath();
+        ctx.strokeStyle = theme.border;
+        ctx.lineWidth = 0.7;
+        ctx.moveTo(padL, y);
+        ctx.lineTo(padL + plotW, y);
+        ctx.stroke();
+        ctx.fillStyle = theme.muted;
+        ctx.fillText(lvl.toFixed(decimals), padL - 5, y);
+      }
+
+      for (const [lvl, col] of refLevels) {
+        if (lvl >= minY && lvl <= maxY) {
+          const y = yOf(lvl);
+          ctx.save();
+          ctx.beginPath();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.moveTo(padL, y);
+          ctx.lineTo(padL + plotW, y);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Primary line
+      ctx.beginPath();
+      ctx.strokeStyle = theme.accent;
+      ctx.lineWidth = 2;
+      POINTS.forEach((p, i) => {
+        const x = xOf(i), y = yOf(p[1]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // EMA-50 dashed line
+      ctx.save();
+      ctx.beginPath();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 3]);
+      POINTS.forEach((p, i) => {
+        const x = xOf(i), y = yOf(p[2]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.restore();
+
+      // Swimlane
+      ctx.font = '9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = theme.muted;
+      ctx.fillText(laneLabel, padL - 5, laneTop + laneH / 2);
+      for (let i = 0; i < n; i++) {
+        const reg = POINTS[i][regIdx];
+        const x1 = xOf(i), x2 = i < n - 1 ? xOf(i + 1) : padL + plotW;
+        ctx.fillStyle = (colorMap[reg] || Object.values(colorMap)[0]).solid;
+        ctx.fillRect(x1, laneTop, Math.max(1.5, x2 - x1), laneH);
+      }
+
+      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = theme.muted;
+      const tickCount = Math.min(5, n);
+      for (let t = 0; t < tickCount; t++) {
+        const idx = tickCount === 1 ? 0 : Math.round((t / (tickCount - 1)) * (n - 1));
+        ctx.fillText(POINTS[idx][0].slice(5), xOf(idx), laneTop + laneH + 5);
+      }
+
+      if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < n) {
+        const x = xOf(hoverIdx);
+        ctx.save();
+        ctx.beginPath();
+        ctx.strokeStyle = theme.muted;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.moveTo(x, padT);
+        ctx.lineTo(x, laneTop + laneH);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.beginPath();
+        ctx.arc(x, yOf(POINTS[hoverIdx][1]), 4, 0, Math.PI * 2);
+        ctx.fillStyle = theme.accent;
+        ctx.fill();
+      }
+    }
+
+    function drawTrend() {
+      const data = activeTrendData();
+      drawDualLineWithSwimlane(
+        data && data.points,
+        TREND_COLORS,
+        'TRND',
+        [[157.0, '#f59e0b'], [158.5, '#f97316'], [160.0, '#ef4444']],
+        1
+      );
+    }
+
+    function drawOil() {
+      const data = activeOilData();
+      drawDualLineWithSwimlane(data && data.points, OIL_COLORS, 'OIL', [], 1);
+    }
+
     function updateScrub(clientX) {
-      const data = currentView === 'macro' ? activeMacroData() : activeRiskData();
+      const data = currentView === 'macro'
+        ? activeMacroData()
+        : currentView === 'trend'
+        ? activeTrendData()
+        : currentView === 'oil'
+        ? activeOilData()
+        : activeRiskData();
       if (!data || !data.points || !data.points.length) return;
       const POINTS = data.points;
       const rect = canvas.getBoundingClientRect();
-      const padL = currentView === 'macro' ? 40 : 36, padR = 10;
+      const padL = currentView === 'risk' ? 36 : (currentView === 'macro' ? 40 : 42), padR = 10;
       const plotW = rect.width - padL - padR;
       const rel = (clientX - rect.left - padL) / plotW;
       const idx = Math.max(0, Math.min(POINTS.length - 1, Math.round(rel * (POINTS.length - 1))));
@@ -554,6 +788,15 @@
         const sp2Txt = sp2 !== null ? `${sp2.toFixed(2)}%` : 'n/a';
         const spotTxt = spot !== null ? spot.toFixed(2) : 'n/a';
         readout.innerHTML = `<span style="color:${col};font-weight:700">${bias}</span> &bull; ${dt} &bull; 10Y ${sp10.toFixed(2)}% &bull; 2Y ${sp2Txt} &bull; Spot ${spotTxt}`;
+      } else if (currentView === 'trend') {
+        const [dt, spot, ema50, st] = POINTS[idx];
+        const col = (TREND_COLORS[st] || TREND_COLORS.CLEAR).solid;
+        readout.innerHTML = `<span style="color:${col};font-weight:700">${st}</span> &bull; ${dt} &bull; Spot ${spot.toFixed(2)} &bull; EMA-50 ${ema50.toFixed(2)}`;
+      } else if (currentView === 'oil') {
+        const [dt, price, ema50, roc5, reg] = POINTS[idx];
+        const col = (OIL_COLORS[reg] || OIL_COLORS.STABLE).solid;
+        const rTxt = roc5 !== null ? `${roc5 >= 0 ? '+' : ''}${roc5.toFixed(2)}%` : 'n/a';
+        readout.innerHTML = `<span style="color:${col};font-weight:700">${reg}</span> &bull; ${dt} &bull; $${price.toFixed(2)} &bull; EMA-50 $${ema50.toFixed(2)} &bull; 5d ${rTxt}`;
       } else {
         const [dt, vix, reg] = POINTS[idx];
         const sp = pointSpan[idx] || [reg, dt, dt, 1];
