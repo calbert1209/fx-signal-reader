@@ -190,7 +190,7 @@ class TelegramBotClient:
             "chat_id": target_chat_id,
             "menu_button": {
                 "type": "web_app",
-                "text": str(text).strip() or "📊 Regimes",
+                "text": str(text).strip() or "📊 Charts",
                 "web_app": {"url": str(webapp_url).strip()},
             },
         }

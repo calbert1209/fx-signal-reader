@@ -78,7 +78,7 @@ class TelegramNotifier:
         if not hasattr(self.client, "set_chat_menu_button"):
             return
         try:
-            self.client.set_chat_menu_button("📊 Regimes", webapp_url)
+            self.client.set_chat_menu_button("📊 Charts", webapp_url)
         except Exception as exc:
             logger.warning(f"Failed to register Telegram chat menu button: {exc}")
 
@@ -480,11 +480,11 @@ class TelegramNotifier:
 
         keyboard = {
             "inline_keyboard": [
-                [{"text": "📊 Open 1M / 3M / 6M Regime Chart", "web_app": {"url": webapp_url}}]
+                [{"text": "📊 Open 1M / 3M / 6M Charts", "web_app": {"url": webapp_url}}]
             ]
         }
         self.client.send_message(
-            "📊 Tap below to open the interactive 1M / 3M / 6M VIX Regime Chart:",
+            "📊 Tap below to open the interactive 1M / 3M / 6M Charts:",
             reply_markup=keyboard,
         )
         return {"command": "chart", "configured": True, "webapp_url": webapp_url}
@@ -506,7 +506,7 @@ class TelegramNotifier:
         reply_markup = (
             {
                 "inline_keyboard": [
-                    [{"text": "📊 Open 1M / 3M / 6M Regime Chart", "web_app": {"url": webapp_url}}]
+                    [{"text": "📊 Open 1M / 3M / 6M Charts", "web_app": {"url": webapp_url}}]
                 ]
             }
             if webapp_url

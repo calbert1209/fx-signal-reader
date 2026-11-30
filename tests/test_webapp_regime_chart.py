@@ -226,7 +226,7 @@ class TestTelegramMiniAppIntegration(unittest.TestCase):
     def test_client_set_chat_menu_button_payload(self) -> None:
         client = TelegramBotClient(bot_token="tok", chat_id="999")
         with unittest.mock.patch.object(client, "_request", return_value={"ok": True}) as mock_req:
-            res = client.set_chat_menu_button("📊 Regimes", "https://example.github.io/fx/")
+            res = client.set_chat_menu_button("📊 Charts", "https://example.github.io/fx/")
         self.assertEqual(res, {"ok": True})
         mock_req.assert_called_once_with(
             "setChatMenuButton",
@@ -234,7 +234,7 @@ class TestTelegramMiniAppIntegration(unittest.TestCase):
                 "chat_id": "999",
                 "menu_button": {
                     "type": "web_app",
-                    "text": "📊 Regimes",
+                    "text": "📊 Charts",
                     "web_app": {"url": "https://example.github.io/fx/"},
                 },
             },
