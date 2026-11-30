@@ -2,7 +2,7 @@
 
 * **Phase:** Phase 11: Asymmetric Regime Risk & Bracket Configuration
 * **Execution Track:** Final Track E
-* **Status:** `PLANNED`
+* **Status:** `DONE`
 * **Dependencies:** `P11-04`, `P11-05`, `P11-06`
 * **Parent Plan:** `docs/Telegram Mini App Regime Chart Plan.md`
 
@@ -23,5 +23,5 @@ Add automated unit and integration tests covering regime-span window slicing, st
 2. Run `.venv/bin/python -m unittest discover -s tests -q` with zero failures.
 
 ## 3. Checklist
-- [ ] `tests/test_webapp_regime_chart.py` added and passing
-- [ ] Full regression test suite passing
+- [x] `tests/test_webapp_regime_chart.py` added and passing (`5/5` tests OK)
+- [x] Full regression test suite passing (`313/313` tests OK)
