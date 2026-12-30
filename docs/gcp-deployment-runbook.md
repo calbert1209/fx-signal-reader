@@ -10,30 +10,25 @@ Run these exports once in your terminal session (macOS/Linux `bash` or `zsh`). R
 
 ```bash
 export PROJECT_ID="<your-gcp-project-id>"
-export REGION="us-west1"                  # Always Free Cloud Run & Artifact Registry region
-export FIRESTORE_LOCATION="nam5"          # US multi-region (or use "us-west1" for single-region)
+export REGION="us-west1"
+export FIRESTORE_LOCATION="nam5"
 export SERVICE_NAME="fx-schedule-runner"
 export AR_REPO="fx-runner"
 export IMAGE_NAME="fx-schedule-runner"
 export IMAGE_TAG="$(git rev-parse --short HEAD)"
 export IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}:${IMAGE_TAG}"
-
-# Dedicated service account for Cloud Scheduler OIDC calls to /tick
 export SCHEDULER_SA_NAME="fx-scheduler-invoker"
 export SCHEDULER_SA_EMAIL="${SCHEDULER_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
-
-# Non-sensitive runtime configuration
 export FX_PAIR="USD/JPY"
 export TELEGRAM_CHAT_ID="<your-telegram-chat-id>"
 export AUTO_APPROVE="true"
 export REGIME_OVERRIDES_JSON='{"RISK_ON":{"risk_pct":1.0,"sl_pips":80,"tp_pips":160},"TRANSITIONAL":{"risk_pct":4.0,"sl_pips":120,"tp_pips":240}}'
-
-# Optional: leave empty if not using FRED API (collector falls back to Yahoo/MoF)
 export FRED_API_KEY="<optional-fred-api-key>"
 
-# Select active project
 gcloud config set project "${PROJECT_ID}"
 ```
+
+*(Note: `REGION="us-west1"` is Always Free for Cloud Run & Artifact Registry. `FIRESTORE_LOCATION` can be `"nam5"` for US multi-region or `"us-west1"` for single-region. Leave `FRED_API_KEY` empty if unused. Inline comments are omitted so blocks paste cleanly into `zsh`.)*
 
 ---
 
@@ -45,7 +40,8 @@ gcloud services enable \
   cloudscheduler.googleapis.com \
   firestore.googleapis.com \
   secretmanager.googleapis.com \
-  artifactregistry.googleapis.com
+  artifactregistry.googleapis.com \
+  iamcredentials.googleapis.com
 ```
 
 > If you build remotely with Cloud Build instead of local Docker, also enable `cloudbuild.googleapis.com`.
@@ -271,20 +267,24 @@ gcloud run services add-iam-policy-binding "${SERVICE_NAME}" \
 
 ## 8. Bootstrap Firestore Rolling Buffers (Run Once)
 
-Call `POST /admin/bootstrap` once with a valid Google-signed OIDC identity token to seed 250 daily OHLCV bars and 30+ days of yield history from upstream feeds (no local SQLite upload required):
+Call `POST /admin/bootstrap` once with a valid Google-signed OIDC identity token whose `email` claim matches `${SCHEDULER_SA_EMAIL}` to seed 250 daily OHLCV bars and 30+ days of yield history from upstream feeds (no local SQLite upload required):
 
 ```bash
-export ID_TOKEN="$(gcloud auth print-identity-token --audiences="${SERVICE_URL}")"
+gcloud iam service-accounts add-iam-policy-binding "${SCHEDULER_SA_EMAIL}" \
+  --member="user:<your-google-account-email>" \
+  --role="roles/iam.serviceAccountTokenCreator"
+
+export ID_TOKEN="$(gcloud auth print-identity-token \
+  --impersonate-service-account="${SCHEDULER_SA_EMAIL}" \
+  --audiences="${SERVICE_URL}" \
+  --include-email)"
 
 curl -fsS -X POST "${SERVICE_URL}/admin/bootstrap" \
   -H "Authorization: Bearer ${ID_TOKEN}" \
   -H "Content-Type: application/json" | python3 -m json.tool
 ```
 
-> If `gcloud auth print-identity-token --audiences=...` rejects your user account, impersonate the scheduler service account (requires `roles/iam.serviceAccountTokenCreator` on yourself for `${SCHEDULER_SA_EMAIL}`):
-> ```bash
-> export ID_TOKEN="$(gcloud auth print-identity-token --impersonate-service-account="${SCHEDULER_SA_EMAIL}" --audiences="${SERVICE_URL}")"
-> ```
+> **Important:** `--include-email` is required when calling `gcloud auth print-identity-token --impersonate-service-account=...`, because `gcloud` omits the `email` claim by default (Cloud Scheduler includes it automatically). If `print-identity-token` returns `403`, wait 15–30 seconds for IAM propagation and re-run.
 
 ---
 
