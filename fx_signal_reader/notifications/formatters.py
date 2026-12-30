@@ -466,6 +466,7 @@ def format_daily_summary(
     state: dict[str, Any],
     *,
     ledger_path: str | Path | None = None,
+    recent_trades: list[dict[str, Any]] | None = None,
     settings: Any | dict[str, Any] | None = None,
     lookback_hours: int = 24,
 ) -> str:
@@ -476,6 +477,8 @@ def format_daily_summary(
     Args:
         state: Shared LangGraph AgentState dictionary.
         ledger_path: Optional path to data/paper_trades.jsonl.
+        recent_trades: Optional pre-loaded list of trade entry dicts. When provided
+            (even if empty), used instead of reading ``ledger_path`` from disk.
         settings: Optional TelegramSettings dataclass or dict.
         lookback_hours: Lookback window in hours for recent ledger activity (default: 24).
 
@@ -629,7 +632,7 @@ def format_daily_summary(
         lines.append("• None scheduled in upcoming window.")
 
     # Paper Ledger Activity
-    entries = _read_ledger_entries(ledger_path)
+    entries = list(recent_trades) if recent_trades is not None else _read_ledger_entries(ledger_path)
     executed_entries = [
         e for e in entries if str(e.get("status") or "EXECUTED").upper() == "EXECUTED"
     ] or entries
