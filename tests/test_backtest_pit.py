@@ -838,12 +838,12 @@ class TestAgentNodesPointInTimeReplay(unittest.TestCase):
         ]
         for bad_state in bad_states:
             with self.subTest(run_id=bad_state["run_id"]):
-                with mock.patch("fx_signal_reader.agent.nodes.get_latest_yield_spread") as m_spread:
+                with mock.patch("fx_signal_reader.core.data_provider.SqliteSignalProvider.get_latest_yield_spread") as m_spread:
                     with self.assertRaises(ValueError):
                         macro_analyst_node(bad_state, db_path=str(db_path), point_in_time=True)  # type: ignore[arg-type]
                     m_spread.assert_not_called()
 
-                with mock.patch("fx_signal_reader.agent.nodes.get_market_ticks_summary") as m_ticks:
+                with mock.patch("fx_signal_reader.core.data_provider.SqliteSignalProvider.get_market_ticks_summary") as m_ticks:
                     with self.assertRaises(ValueError):
                         risk_committee_node(bad_state, db_path=str(db_path), point_in_time=True)  # type: ignore[arg-type]
                     m_ticks.assert_not_called()

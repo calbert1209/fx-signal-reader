@@ -45,15 +45,8 @@ from fx_signal_reader.core.pair_profile import (
     RiskPolicyType,
     get_pair_profile,
 )
+from fx_signal_reader.core.data_provider import SignalDataProvider, SqliteSignalProvider
 from fx_signal_reader.core.spread_calculator import compute_2y_yield_spread
-from fx_signal_reader.mcp.server import (
-    get_commodity_momentum_summary,
-    get_latest_yield_spread,
-    get_market_ticks_summary,
-    get_market_trend_summary,
-    get_recent_mof_alerts,
-    get_upcoming_macro_events,
-)
 
 
 # Yield-spread directional thresholds (percentage points; 1.0% = 100 bps)
@@ -455,15 +448,16 @@ def macro_analyst_node(
     db_path: str | None = None,
     point_in_time: bool = False,
     mof_lookback_hours: int | None = None,
+    data_provider: SignalDataProvider | None = None,
 ) -> dict[str, Any]:
     """
     Evaluate US-Japan yield differentials and high-impact macro calendar releases.
 
-    Reads from `mcp_server.get_latest_yield_spread` and
-    `mcp_server.get_upcoming_macro_events`, validates a `MacroAssessment` Pydantic
-    model, and returns a partial `AgentState` update dict.
+    Reads from `SignalDataProvider` (defaulting to `SqliteSignalProvider(db_path=db_path)`),
+    validates a `MacroAssessment` Pydantic model, and returns a partial `AgentState` update dict.
     """
     _ = mof_lookback_hours
+    provider = data_provider if data_provider is not None else SqliteSignalProvider(db_path=db_path)
     as_of_utc = _resolve_pit_as_of_utc(state, point_in_time)
     reference_ts_utc = (
         as_of_utc
@@ -472,12 +466,12 @@ def macro_analyst_node(
     )
     profile = get_pair_profile(state.get("pair") or DEFAULT_PAIR)
 
-    spread_snapshot = get_latest_yield_spread(
+    spread_snapshot = provider.get_latest_yield_spread(
         db_path=db_path,
         as_of_utc=as_of_utc,
         spot_symbol=profile.spot_symbol,
     )
-    raw_events = get_upcoming_macro_events(
+    raw_events = provider.get_upcoming_macro_events(
         currency=None,
         impact="High",
         limit=10,
@@ -553,7 +547,7 @@ def macro_analyst_node(
         confidence = round(max(0.05, confidence - 0.05), 4)
 
     # Query 'CL=F' prices from market_ticks, compute 5d RoC with compute_commodity_momentum
-    oil_summary = get_commodity_momentum_summary(
+    oil_summary = provider.get_commodity_momentum_summary(
         symbol="CL=F",
         db_path=db_path,
         as_of_utc=as_of_utc,
@@ -855,16 +849,17 @@ def risk_committee_node(
     db_path: str | None = None,
     point_in_time: bool = False,
     mof_lookback_hours: int | None = None,
+    data_provider: SignalDataProvider | None = None,
 ) -> dict[str, Any]:
     """
     Evaluate cross-asset risk regime, MoF/BoJ verbal intervention hazard, and
     synthesize a structured `TradeProposal`.
 
-    Reads from `mcp_server.get_market_ticks_summary` and
-    `mcp_server.get_recent_mof_alerts`, validates `RiskAssessment` and
-    `TradeProposal`, runs `validate_state_models`, and returns a partial
-    `AgentState` update dict.
+    Reads from `SignalDataProvider` (defaulting to `SqliteSignalProvider(db_path=db_path)`),
+    validates `RiskAssessment` and `TradeProposal`, runs `validate_state_models`,
+    and returns a partial `AgentState` update dict.
     """
+    provider = data_provider if data_provider is not None else SqliteSignalProvider(db_path=db_path)
     as_of_utc = _resolve_pit_as_of_utc(state, point_in_time)
     effective_lookback_hours = (
         DEFAULT_PIT_MOF_LOOKBACK_HOURS
@@ -878,19 +873,19 @@ def risk_committee_node(
         if profile.pair == "USD/JPY"
         else [profile.spot_symbol, "^TNX", profile.equity_benchmark, "^GSPC", "^VIX", "GC=F"]
     )
-    ticks_summary = get_market_ticks_summary(
+    ticks_summary = provider.get_market_ticks_summary(
         symbols=symbols_to_fetch,
         db_path=db_path,
         as_of_utc=as_of_utc,
     )
-    mof_alerts = get_recent_mof_alerts(
+    mof_alerts = provider.get_recent_mof_alerts(
         min_tier=1,
         limit=25,
         db_path=db_path,
         as_of_utc=as_of_utc,
         lookback_hours=effective_lookback_hours,
     )
-    trend_summary = get_market_trend_summary(
+    trend_summary = provider.get_market_trend_summary(
         symbol=profile.spot_symbol,
         db_path=db_path,
         as_of_utc=as_of_utc,
@@ -934,7 +929,7 @@ def risk_committee_node(
         alert_level = InterventionAlertLevel.NONE
         breakdown = {"base_score": 0.0, "volume_bonus": 0.0, "spot_bonus": 0.0}
 
-        upcoming_blackout = get_upcoming_macro_events(
+        upcoming_blackout = provider.get_upcoming_macro_events(
             currency=None,
             impact="High",
             limit=25,
@@ -1140,8 +1135,9 @@ def make_macro_analyst_node(
     db_path: str | None = None,
     point_in_time: bool = False,
     mof_lookback_hours: int | None = None,
+    data_provider: SignalDataProvider | None = None,
 ) -> Callable[[AgentState], dict[str, Any]]:
-    """Create a `StateGraph`-compatible Macro Analyst node bound to `db_path` and PIT options."""
+    """Create a `StateGraph`-compatible Macro Analyst node bound to `db_path`, `data_provider`, and PIT options."""
 
     def _macro_analyst(state: AgentState) -> dict[str, Any]:
         return macro_analyst_node(
@@ -1149,6 +1145,7 @@ def make_macro_analyst_node(
             db_path=db_path,
             point_in_time=point_in_time,
             mof_lookback_hours=mof_lookback_hours,
+            data_provider=data_provider,
         )
 
     return _macro_analyst
@@ -1158,8 +1155,9 @@ def make_risk_committee_node(
     db_path: str | None = None,
     point_in_time: bool = False,
     mof_lookback_hours: int | None = None,
+    data_provider: SignalDataProvider | None = None,
 ) -> Callable[[AgentState], dict[str, Any]]:
-    """Create a `StateGraph`-compatible Risk Committee node bound to `db_path` and PIT options."""
+    """Create a `StateGraph`-compatible Risk Committee node bound to `db_path`, `data_provider`, and PIT options."""
 
     def _risk_committee(state: AgentState) -> dict[str, Any]:
         return risk_committee_node(
@@ -1167,6 +1165,7 @@ def make_risk_committee_node(
             db_path=db_path,
             point_in_time=point_in_time,
             mof_lookback_hours=mof_lookback_hours,
+            data_provider=data_provider,
         )
 
     return _risk_committee

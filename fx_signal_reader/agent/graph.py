@@ -26,6 +26,7 @@ from fx_signal_reader.agent.state import (
     TradeProposal,
 )
 from fx_signal_reader.core import PROJECT_ROOT
+from fx_signal_reader.core.data_provider import SignalDataProvider
 from fx_signal_reader.core.normalizer import normalize_datetime_utc
 
 
@@ -176,11 +177,14 @@ def paper_execution_node(
     state: AgentState,
     ledger_path: str | Path | None = None,
     write_ledger: bool = True,
+    data_provider: SignalDataProvider | None = None,
+    ledger_writer: Callable[[ExecutionReceipt], None] | None = None,
 ) -> dict[str, Any]:
     """
-    Execute an approved paper trade and log to the JSONL ledger, or cancel cleanly
-    when `approval_status` is not `APPROVED`.
+    Execute an approved paper trade and log to the JSONL ledger (or `ledger_writer`),
+    or cancel cleanly when `approval_status` is not `APPROVED`.
     """
+    _ = data_provider
     proposal = _parse_trade_proposal(state)
     raw_status = str(state.get("approval_status") or ApprovalStatus.REJECTED.value)
     resolved_ledger = Path(ledger_path) if ledger_path is not None else DEFAULT_LEDGER_PATH
@@ -200,7 +204,10 @@ def paper_execution_node(
             ),
         )
         if write_ledger:
-            _append_to_ledger(receipt, resolved_ledger)
+            if ledger_writer is not None:
+                ledger_writer(receipt)
+            else:
+                _append_to_ledger(receipt, resolved_ledger)
         return {
             "execution_receipt": receipt.model_dump(mode="json"),
             "audit_log": [
@@ -239,11 +246,19 @@ def paper_execution_node(
 def make_paper_execution_node(
     ledger_path: str | Path | None = None,
     write_ledger: bool = True,
+    data_provider: SignalDataProvider | None = None,
+    ledger_writer: Callable[[ExecutionReceipt], None] | None = None,
 ) -> Callable[[AgentState], dict[str, Any]]:
-    """Create a `StateGraph`-compatible `paper_execution` node bound to `ledger_path`."""
+    """Create a `StateGraph`-compatible `paper_execution` node bound to `ledger_path` / `ledger_writer`."""
 
     def _paper_execution(state: AgentState) -> dict[str, Any]:
-        return paper_execution_node(state, ledger_path=ledger_path, write_ledger=write_ledger)
+        return paper_execution_node(
+            state,
+            ledger_path=ledger_path,
+            write_ledger=write_ledger,
+            data_provider=data_provider,
+            ledger_writer=ledger_writer,
+        )
 
     return _paper_execution
 
@@ -256,6 +271,8 @@ def build_signal_graph(
     point_in_time: bool = False,
     mof_lookback_hours: int | None = None,
     write_ledger: bool = True,
+    data_provider: SignalDataProvider | None = None,
+    ledger_writer: Callable[[ExecutionReceipt], None] | None = None,
 ) -> Any:
     """
     Build and compile the USD/JPY LangGraph pipeline:
@@ -270,6 +287,7 @@ def build_signal_graph(
             db_path=db_path,
             point_in_time=point_in_time,
             mof_lookback_hours=mof_lookback_hours,
+            data_provider=data_provider,
         ),
     )
     builder.add_node(
@@ -278,13 +296,19 @@ def build_signal_graph(
             db_path=db_path,
             point_in_time=point_in_time,
             mof_lookback_hours=mof_lookback_hours,
+            data_provider=data_provider,
         ),
     )
     builder.add_node("human_approval_gate", human_approval_gate_node)
     builder.add_node("finalize_hold", finalize_hold_node)
     builder.add_node(
         "paper_execution",
-        make_paper_execution_node(ledger_path=ledger_path, write_ledger=write_ledger),
+        make_paper_execution_node(
+            ledger_path=ledger_path,
+            write_ledger=write_ledger,
+            data_provider=data_provider,
+            ledger_writer=ledger_writer,
+        ),
     )
 
     builder.add_edge(START, "macro_analyst")
