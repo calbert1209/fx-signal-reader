@@ -183,10 +183,10 @@ class CalendarCollector(BaseCollector):
             "All calendar sources (live JSON, local cache, XML) failed."
         )
 
-    def collect(self, currencies: Optional[Iterable[str]] = None) -> Dict[str, Any]:
+    def fetch_events(self, currencies: Optional[Iterable[str]] = None) -> Dict[str, Any]:
         """
-        Parses calendar releases, filters events for the pair's currencies
-        (or an explicit ``currencies`` override), and inserts into `macro_events`.
+        Fetches and normalizes calendar releases filtered for the pair's currencies
+        (or an explicit ``currencies`` override) without opening SQLite.
         """
         target_currencies = (
             self._normalize_currencies(currencies) if currencies else self.currencies
@@ -201,7 +201,6 @@ class CalendarCollector(BaseCollector):
             ),
         )
         raw_events, source_used = self.fetch_feed_data()
-        conn = self.get_connection()
 
         mapped_events: List[Dict[str, Any]] = []
         currency_counts: Dict[str, int] = {c: 0 for c in ordered_currencies}
@@ -257,6 +256,27 @@ class CalendarCollector(BaseCollector):
                 }
             )
 
+        return {
+            "events": mapped_events,
+            "source_used": source_used,
+            "total_raw_events": len(raw_events),
+            "currency_counts": currency_counts,
+            "impact_distribution": impact_distribution,
+        }
+
+    def collect(self, currencies: Optional[Iterable[str]] = None) -> Dict[str, Any]:
+        """
+        Parses calendar releases, filters events for the pair's currencies
+        (or an explicit ``currencies`` override), and inserts into `macro_events`.
+        """
+        fetched = self.fetch_events(currencies=currencies)
+        mapped_events: List[Dict[str, Any]] = fetched["events"]
+        source_used: str = fetched["source_used"]
+        currency_counts: Dict[str, int] = fetched["currency_counts"]
+        impact_distribution: Dict[str, int] = fetched["impact_distribution"]
+
+        conn = self.get_connection()
+
         # Batch insert into macro_events
         conn.executemany(
             """
@@ -276,12 +296,12 @@ class CalendarCollector(BaseCollector):
         summary: Dict[str, Any] = {
             "status": "SUCCESS",
             "source_used": source_used,
-            "total_feed_events": len(raw_events),
+            "total_feed_events": fetched["total_raw_events"],
             f"{self.pair.lower().replace('/', '_')}_events_inserted": len(mapped_events),
             "db_macro_events_rows": total_in_db,
         }
-        for c in ordered_currencies:
-            summary[f"{c.lower()}_events"] = currency_counts[c]
+        for c, count in currency_counts.items():
+            summary[f"{c.lower()}_events"] = count
         summary["impact_distribution"] = impact_distribution
         self.logger.info(
             f"Calendar collection complete: {len(mapped_events)} {self.pair} events written "

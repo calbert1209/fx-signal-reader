@@ -434,19 +434,18 @@ class MarketTicksCollector(BaseCollector):
         }
         return candles, meta
 
-    def collect(self) -> Dict[str, Any]:
+    def fetch_snapshot(self) -> Dict[str, Any]:
         """
-        Collects market ticks for the pair's watchlist plus its foreign 10Y yield
-        (JGB10Y for USD/JPY, DE10Y for EUR/USD), writes them to `market_ticks`
-        and the base-minus-quote spread to `yield_spreads`.
+        Fetches market ticker OHLCV bars, foreign 10Y/2Y yields, US 2Y yield,
+        and computes the pair's 10Y and 2Y yield spreads without opening SQLite.
         """
-        conn = self.get_connection()
-        total_ticks_inserted = 0
+        bars: Dict[str, List[Dict[str, Any]]] = {}
         latest_prices: Dict[str, float] = {}
         latest_timestamps: Dict[str, str] = {}
         ticker_summaries: Dict[str, Any] = {}
+        errors: List[str] = []
 
-        # 1. Fetch and store yfinance market ticks
+        # 1. Fetch yfinance market ticks
         for symbol in self.tickers:
             try:
                 candles, meta = self.fetch_ticker_data(symbol)
@@ -455,20 +454,11 @@ class MarketTicksCollector(BaseCollector):
                     latest = candles[-1]
                     latest_prices[symbol] = latest["price"]
                     latest_timestamps[symbol] = latest["timestamp_utc"]
-
-                    # Batch insert candles with composite primary key deduplication
-                    conn.executemany(
-                        """
-                        INSERT OR REPLACE INTO market_ticks
-                        (symbol, timestamp_utc, price, open, high, low, volume)
-                        VALUES (:symbol, :timestamp_utc, :price, :open, :high, :low, :volume)
-                        """,
-                        candles,
-                    )
-                    total_ticks_inserted += len(candles)
+                    bars[symbol] = candles
             except Exception as exc:
                 self.logger.error(f"Error collecting ticker {symbol}: {exc}")
                 ticker_summaries[symbol] = {"error": str(exc)}
+                errors.append(f"{symbol}: {exc}")
 
         is_jpy_pair = self.profile.pair == DEFAULT_PAIR
         foreign_10y: Optional[float] = None
@@ -476,54 +466,52 @@ class MarketTicksCollector(BaseCollector):
         jp_2y: Optional[float] = None
         if is_jpy_pair:
             # 2. Fetch JGB 10Y and 2Y yields from MoF Japan
-            jgb_info = self.fetch_jgb_10y_from_mof()
-            jp_10y = jgb_info["rate_10y"]
-            jp_2y = jgb_info.get("rate_2y")
-            jgb_time = jgb_info["timestamp_utc"]
+            try:
+                jgb_info = self.fetch_jgb_10y_from_mof()
+                jp_10y = jgb_info["rate_10y"]
+                jp_2y = jgb_info.get("rate_2y")
+                jgb_time = jgb_info["timestamp_utc"]
+                foreign_source = jgb_info.get("source", "")
 
-            # Insert JGB 10Y into market_ticks under both JGB10Y and ^JB10YR
-            jgb_ticks = [
-                {
-                    "symbol": "JGB10Y",
-                    "timestamp_utc": jgb_time,
-                    "price": jp_10y,
-                    "open": jp_10y,
-                    "high": jp_10y,
-                    "low": jp_10y,
-                    "volume": 0.0,
-                },
-                {
-                    "symbol": "^JB10YR",
-                    "timestamp_utc": jgb_time,
-                    "price": jp_10y,
-                    "open": jp_10y,
-                    "high": jp_10y,
-                    "low": jp_10y,
-                    "volume": 0.0,
-                },
-            ]
-            if jp_2y is not None:
-                jgb_ticks.append(
+                # Store JGB 10Y under both JGB10Y and ^JB10YR
+                bars["JGB10Y"] = [
                     {
-                        "symbol": "JGB2Y",
+                        "symbol": "JGB10Y",
                         "timestamp_utc": jgb_time,
-                        "price": jp_2y,
-                        "open": jp_2y,
-                        "high": jp_2y,
-                        "low": jp_2y,
+                        "price": jp_10y,
+                        "open": jp_10y,
+                        "high": jp_10y,
+                        "low": jp_10y,
                         "volume": 0.0,
                     }
-                )
-            conn.executemany(
-                """
-                INSERT OR REPLACE INTO market_ticks
-                (symbol, timestamp_utc, price, open, high, low, volume)
-                VALUES (:symbol, :timestamp_utc, :price, :open, :high, :low, :volume)
-                """,
-                jgb_ticks,
-            )
-            total_ticks_inserted += len(jgb_ticks)
-            foreign_10y = jp_10y
+                ]
+                bars["^JB10YR"] = [
+                    {
+                        "symbol": "^JB10YR",
+                        "timestamp_utc": jgb_time,
+                        "price": jp_10y,
+                        "open": jp_10y,
+                        "high": jp_10y,
+                        "low": jp_10y,
+                        "volume": 0.0,
+                    }
+                ]
+                if jp_2y is not None:
+                    bars["JGB2Y"] = [
+                        {
+                            "symbol": "JGB2Y",
+                            "timestamp_utc": jgb_time,
+                            "price": jp_2y,
+                            "open": jp_2y,
+                            "high": jp_2y,
+                            "low": jp_2y,
+                            "volume": 0.0,
+                        }
+                    ]
+                foreign_10y = jp_10y
+            except Exception as exc:
+                self.logger.error(f"JGB 10Y yield unavailable: {exc}")
+                errors.append(f"JGB10Y: {exc}")
         else:
             # 2b. Fetch German 10Y Bund yield (DE10Y); a total outage must not
             # discard the Yahoo ticks already fetched, so spread stays NULL.
@@ -531,7 +519,7 @@ class MarketTicksCollector(BaseCollector):
                 de_info = self.fetch_de_10y_bund()
                 foreign_10y = de_info["rate_10y"]
                 foreign_source = de_info["source"]
-                de_ticks = [
+                bars[self.foreign_yield_symbol] = [
                     {
                         "symbol": self.foreign_yield_symbol,
                         "timestamp_utc": de_info["timestamp_utc"],
@@ -542,32 +530,16 @@ class MarketTicksCollector(BaseCollector):
                         "volume": 0.0,
                     }
                 ]
-                conn.executemany(
-                    """
-                    INSERT OR REPLACE INTO market_ticks
-                    (symbol, timestamp_utc, price, open, high, low, volume)
-                    VALUES (:symbol, :timestamp_utc, :price, :open, :high, :low, :volume)
-                    """,
-                    de_ticks,
-                )
-                total_ticks_inserted += len(de_ticks)
             except Exception as exc:
                 self.logger.error(f"German 10Y Bund yield unavailable: {exc}")
+                errors.append(f"{self.foreign_yield_symbol}: {exc}")
 
-        # 3. Calculate and store the pair's 10Y and 2Y yield spreads
+        # 3. Calculate the pair's 10Y and 2Y yield spreads
         us_10y = latest_prices.get("^TNX")
         if is_jpy_pair:
             us_2y, us_2y_src, us_2y_candles = self.fetch_us_2y(return_candles=True)
             if us_2y_src == "yahoo_2yy" and us_2y_candles:
-                conn.executemany(
-                    """
-                    INSERT OR REPLACE INTO market_ticks
-                    (symbol, timestamp_utc, price, open, high, low, volume)
-                    VALUES (:symbol, :timestamp_utc, :price, :open, :high, :low, :volume)
-                    """,
-                    us_2y_candles,
-                )
-                total_ticks_inserted += len(us_2y_candles)
+                bars["2YY=F"] = us_2y_candles
                 latest_prices["2YY=F"] = us_2y
         else:
             us_2y = self.fetch_fred_latest("DGS2")
@@ -602,6 +574,72 @@ class MarketTicksCollector(BaseCollector):
         else:
             source_label = f"yfinance+{foreign_label}"
 
+        yield_spread: Dict[str, Any] = {
+            "timestamp_utc": spread_timestamp,
+            "base_10y": us_10y if self.profile.is_base_usd else foreign_10y,
+            "quote_10y": foreign_10y if self.profile.is_base_usd else us_10y,
+            "spread_10y": spread_10y,
+            "base_2y": us_2y if (is_jpy_pair and self.profile.is_base_usd) else None,
+            "quote_2y": jp_2y if is_jpy_pair else None,
+            "spread_2y": spread_2y,
+            "us_10y": us_10y,
+            "foreign_10y": foreign_10y,
+            "us_2y": us_2y,
+            "jp_2y": jp_2y,
+            "foreign_source": foreign_source or None,
+            "us_2y_source": us_2y_src,
+            "source": source_label,
+        }
+
+        return {
+            "timestamp_utc": spread_timestamp,
+            "bars": bars,
+            "latest_prices": latest_prices,
+            "latest_timestamps": latest_timestamps,
+            "ticker_summaries": ticker_summaries,
+            "yield_spread": yield_spread,
+            "errors": errors,
+        }
+
+    def collect(self) -> Dict[str, Any]:
+        """
+        Collects market ticks for the pair's watchlist plus its foreign 10Y yield
+        (JGB10Y for USD/JPY, DE10Y for EUR/USD), writes them to `market_ticks`
+        and the base-minus-quote spread to `yield_spreads`.
+        """
+        snapshot = self.fetch_snapshot()
+        bars: Dict[str, List[Dict[str, Any]]] = snapshot["bars"]
+        latest_prices: Dict[str, float] = snapshot["latest_prices"]
+        ticker_summaries: Dict[str, Any] = snapshot["ticker_summaries"]
+        ys: Dict[str, Any] = snapshot["yield_spread"]
+
+        is_jpy_pair = self.profile.pair == DEFAULT_PAIR
+        us_10y = ys["us_10y"]
+        foreign_10y = ys["foreign_10y"]
+        foreign_source = ys["foreign_source"] or ""
+        us_2y = ys["us_2y"]
+        jp_2y = ys["jp_2y"]
+        spread_10y = ys["spread_10y"]
+        spread_2y = ys["spread_2y"]
+        spread_timestamp = snapshot["timestamp_utc"]
+        source_label = ys["source"]
+
+        conn = self.get_connection()
+        total_ticks_inserted = 0
+
+        for candles in bars.values():
+            if candles:
+                # Batch insert candles with composite primary key deduplication
+                conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO market_ticks
+                    (symbol, timestamp_utc, price, open, high, low, volume)
+                    VALUES (:symbol, :timestamp_utc, :price, :open, :high, :low, :volume)
+                    """,
+                    candles,
+                )
+                total_ticks_inserted += len(candles)
+
         # Insert into yield_spreads table with 2Y sovereign yields
         conn.execute(
             """
@@ -631,7 +669,7 @@ class MarketTicksCollector(BaseCollector):
             "latest_prices": latest_prices,
         }
         if is_jpy_pair:
-            summary["jgb_10y"] = jp_10y
+            summary["jgb_10y"] = foreign_10y
             if jp_2y is not None:
                 summary["jgb_2y"] = jp_2y
         else:

@@ -467,22 +467,84 @@ class NewsRSSCollector(BaseCollector):
             )
             return []
 
+    def fetch_all_items(self) -> Dict[str, Any]:
+        """
+        Polls all registered feeds, evaluates headlines against the verbal
+        intervention ladder, deduplicates by `url_hash` within the batch, and
+        returns a normalized payload without opening SQLite.
+        """
+        feed_stats: Dict[str, int] = {}
+        errors: List[str] = []
+        deduped_by_hash: Dict[str, Dict[str, Any]] = {}
+
+        for feed_cfg in self.feed_registry:
+            feed_id = feed_cfg["id"]
+            self.logger.info(f"Polling feed: {feed_cfg['name']} ({feed_id})")
+            try:
+                raw_items = self.fetch_feed(feed_cfg)
+            except Exception as exc:
+                msg = f"{feed_id}: {exc}"
+                self.logger.warning(f"Failed to fetch feed {msg}")
+                errors.append(msg)
+                feed_stats[feed_id] = 0
+                continue
+
+            feed_stats[feed_id] = len(raw_items)
+            for it in raw_items:
+                title = it.get("title", "")
+                url = it.get("url") or it.get("link") or ""
+                url_hash = it.get("url_hash") or (
+                    self.generate_url_hash(url) if url else ""
+                )
+                if not url_hash:
+                    continue
+
+                if "matched_keywords" not in it or "tier" not in it:
+                    eval_res = self.evaluate_headline(title)
+                    matched_keywords = eval_res["matched_keywords"]
+                    tier = eval_res["highest_tier_level"]
+                else:
+                    matched_keywords = it.get("matched_keywords") or ""
+                    tier = int(it.get("tier") or 0)
+
+                is_alert = bool(matched_keywords)
+                normalized = {
+                    "url_hash": url_hash,
+                    "published_utc": it.get("published_utc", ""),
+                    "source": it.get("source", ""),
+                    "title": title,
+                    "url": url,
+                    "link": url,
+                    "matched_keywords": matched_keywords,
+                    "keywords_matched": matched_keywords,
+                    "tier": tier,
+                    "intervention_tier": tier,
+                    "is_intervention_alert": is_alert,
+                }
+                deduped_by_hash[url_hash] = normalized
+
+        items = list(deduped_by_hash.values())
+        flagged_items = [it for it in items if it["is_intervention_alert"]]
+        return {
+            "items": items,
+            "flagged_items": flagged_items,
+            "feeds_polled": len(self.feed_registry),
+            "feed_stats": feed_stats,
+            "total_items_processed": len(items),
+            "errors": errors,
+        }
+
     def collect(self) -> Dict[str, Any]:
         """
         Polls all registered feeds, applies verbal intervention engine,
         and saves items to `news_headlines`.
         """
-        conn = self.get_connection()
-        total_items: List[Dict[str, Any]] = []
-        feed_stats: Dict[str, int] = {}
+        fetched = self.fetch_all_items()
+        total_items: List[Dict[str, Any]] = fetched["items"]
+        feed_stats: Dict[str, int] = fetched["feed_stats"]
         tier_counts: Dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0}
 
-        for feed_cfg in self.feed_registry:
-            feed_id = feed_cfg["id"]
-            self.logger.info(f"Polling feed: {feed_cfg['name']} ({feed_id})")
-            items = self.fetch_feed(feed_cfg)
-            feed_stats[feed_id] = len(items)
-            total_items.extend(items)
+        conn = self.get_connection()
 
         # Batch insert with URL hash deduplication
         conn.executemany(
@@ -511,9 +573,9 @@ class NewsRSSCollector(BaseCollector):
 
         summary = {
             "status": "SUCCESS",
-            "feeds_polled": len(self.feed_registry),
+            "feeds_polled": fetched["feeds_polled"],
             "feed_stats": feed_stats,
-            "total_items_processed": len(total_items),
+            "total_items_processed": fetched["total_items_processed"],
             "db_news_headlines_rows": total_in_db,
             "flagged_intervention_rows": matched_in_db,
             "tier_distribution": tier_counts,
