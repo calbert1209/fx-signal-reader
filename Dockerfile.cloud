@@ -1,0 +1,35 @@
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PORT=8080
+
+# Minimal system packages (TLS root certs for yfinance, MoF, Forex Factory, Telegram, GCP APIs)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create non-root runtime user (UID/GID 10001)
+RUN groupadd --gid 10001 appuser \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin appuser
+
+WORKDIR /app
+
+# Install minimal cloud dependencies first for better layer caching
+COPY requirements-cloud.txt .
+RUN pip install --no-cache-dir -r requirements-cloud.txt
+
+# Copy package metadata, source code, and runtime config
+COPY pyproject.toml .
+COPY fx_signal_reader/ ./fx_signal_reader/
+COPY config/ ./config/
+
+# Install package without pulling local-only dependencies (e.g., mcp)
+RUN pip install --no-cache-dir --no-deps . \
+    && chown -R appuser:appuser /app
+
+USER appuser
+
+EXPOSE 8080
+
+CMD ["sh", "-c", "exec uvicorn fx_signal_reader.cloud_runner.app:app --host 0.0.0.0 --port ${PORT:-8080}"]
